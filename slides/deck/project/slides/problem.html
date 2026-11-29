@@ -1,0 +1,35 @@
+<section id="problem" data-transition="fade">
+<p class="eyebrow eyebrow-tight">PROBLEM SETTING</p>
+<h2 class="with-lead">Can one model price both SPX and VIX options?</h2>
+<p class="lead">SPX options are bets on the S&amp;P 500 index. The VIX is an index of that index’s expected volatility, computed from SPX option prices, and it has futures and options of its own.</p>
+<div class="cols">
+<div class="col-math">
+<div class="block">
+<p class="label">THE PUBLISHED MODEL WE TEST: QUINTIC OU</p>
+<img class="eq" style="width:612px; height:65px" src="/_blob/b453675b0896821d71d5081336ce33c9" alt="dS over S equals sigma times (rho dW plus root of one minus rho squared dW-perp), with sigma equal to g-zero of t times p of X.">
+<img class="eq" style="width:647px; height:38px" src="/_blob/f8a3425a57da98e676f1908f94d615af" alt="p of x equals alpha-zero plus x plus alpha-three x cubed plus alpha-five x to the fifth; dX equals minus kappa X dt plus nu dW.">
+<p class="note">S is the index, σ its volatility, X a hidden stress factor.</p>
+</div>
+<div class="block">
+<p class="label">WHY THE TWO MARKETS ARE LINKED</p>
+<img class="eq" style="width:716px; height:73px" src="/_blob/3bad92d87c2ce46b80759dc12a861fc5" alt="VIX squared at T equals the conditional expectation of one over Delta times the integral of sigma squared from T to T plus Delta, so the expectation of VIX squared equals one over Delta times the integral of xi-zero.">
+<p class="note">ξ₀: expected variance, read off SPX options. Δ: 30 days.</p>
+</div>
+<div class="block">
+<p class="label">FITTING IT IS AN INVERSE PROBLEM</p>
+<img class="eq" style="width:642px; height:80px" src="/_blob/0838cf68b246af9176239fb4f977c4fa" alt="Theta-star equals the argmin over theta of J of theta, where J is one half the sum over quotes of the squared difference between model and market implied volatility divided by h.">
+<p class="note">θ: the model’s six parameters. Each term compares one market quote with the model’s price for it; h is half the bid–ask spread.</p>
+</div>
+</div>
+<div class="col-fig">
+<img class="fig-wide" src="/_blob/e57bc00f821456f39ac7c1ca85d501a9" alt="Two charts for 15 March 2023. Left: SPX implied volatility against log-strike, where the model line passes through the market points. Right: VIX implied volatility against strike, where the model line has the same upward shape as the market points but sits above them at low strikes and below them at high strikes.">
+<p class="caption">One day, 15 March 2023: the fitted model matches SPX. For VIX it has the right shape and the wrong level.</p>
+<div class="obstacle">
+<p class="label">THE OBSTACLE</p>
+<p class="box-text">The model’s SPX prices have no formula. Simulating them takes 0.46 s per evaluation, and one fit needs thousands.</p>
+</div>
+</div>
+</div>
+<div class="footer"><p class="footer-text">One Model, Two Markets · CEE 292 final project</p><p class="footer-text">1 / 3</p></div>
+<aside>SPX options are bets on the S&amp;P 500 index. The VIX is an index of the expected volatility of the S&amp;P 500, and it is computed from SPX option prices. The VIX has its own futures and options. So two markets describe the same thing: how volatile the index will be. The first equation is a published model that was designed to price both markets, the quintic Ornstein-Uhlenbeck model of Abi Jaber, Illand and Li. It is not ours; it is what we test. The index S has volatility sigma, which is a fifth-degree polynomial p of a hidden stress factor X that reverts to zero, scaled by g-zero so that the expected variance matches the curve xi-zero read off SPX options. The second equation is why the markets are linked: the VIX squared is the expected average variance over the next 30 days, so its expectation is fixed by xi-zero. A model of SPX therefore prices VIX futures and options too. The third equation is the fitting problem, which is an inverse problem for the model's six parameters theta. Each term compares one market quote with the model's price for it, in units of half the bid-ask spread, over SPX options, VIX options and VIX futures. The obstacle is cost. The model's VIX prices are exact, but its SPX prices need Monte Carlo simulation, about half a second per evaluation, and one fit needs thousands of evaluations. The chart shows one day: the fitted model matches SPX, and for VIX it has the right shape and the wrong level.</aside>
+</section>

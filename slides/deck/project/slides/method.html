@@ -1,0 +1,42 @@
+<section id="method" class="dark" data-transition="fade">
+<p class="eyebrow eyebrow-tight">METHOD</p>
+<h2 class="with-lead">Three SciML tools around one simulator</h2>
+<p class="lead">Our networks do not replace the published model. One stands in for its slow simulation; another tests its design.</p>
+<div class="rows">
+<div class="row">
+<div class="row-head">
+<p class="row-kind">01 · OPERATOR LEARNING</p>
+<h3 class="row-title">Surrogate network</h3>
+</div>
+<div class="row-body">
+<div class="eq-line">
+<img class="eq" style="width:585px; height:64px" src="/_blob/015a4f36fd30dfbdfd1c90da77f38427" alt="The operator G-phi maps theta and xi-zero to the Black-Scholes implied volatility as a function of maturity tau and standardised strike z, where z is log-strike k divided by the root of the integral of xi-zero up to tau.">
+<img class="eq" style="width:331px; height:94px" src="/_blob/ccdcef3d52c9e04792548100a88d983d" alt="The loss L of phi is the sum over labels of a mask m times the squared error between predicted and simulated implied volatility, divided by s squared plus s-zero squared.">
+</div>
+<p class="row-text">A network learns the simulator’s output for every maturity τ and strike z from 30,000 runs, each weighted by its simulation noise s. A plain grid network beat a DeepONet: 0.75 against 0.87 volatility points. It answers in 0.003 s instead of 0.46 s.</p>
+</div>
+</div>
+<div class="row row-rule">
+<div class="row-head">
+<p class="row-kind">02 · BAYESIAN INVERSE PROBLEM</p>
+<h3 class="row-title">Posterior over θ</h3>
+</div>
+<div class="row-body">
+<img class="eq" style="width:658px; height:92px" src="/_blob/961c5bbf9538413c8174d1cb0cdf786a" alt="The posterior of theta given the quotes is proportional to the product over the three markets, SPX, VIX and futures, of the sum of squared residuals in that market raised to the power minus n-b over two.">
+<p class="row-text">r are the fit residuals of market b, whose unknown error scale is integrated out. Sampling takes 51,200 evaluations: 2 minutes with the surrogate, about 6.5 hours with the simulator.</p>
+</div>
+</div>
+<div class="row row-rule">
+<div class="row-head">
+<p class="row-kind">03 · DIFFERENTIABLE SIMULATION</p>
+<h3 class="row-title">Network inside the model</h3>
+</div>
+<div class="row-body">
+<img class="eq" style="width:931px; height:61px" src="/_blob/5b4106b009026e55905e219f64eaf9b2" alt="Sigma equals g-zero of t times the sum of the polynomial p of X and a neural network N-phi of X. The option price P is the expectation of a Black-Scholes price evaluated at e to the rho A minus one half rho squared V, strike K, and variance one minus rho squared times V.">
+<p class="row-text">A second network N is added to the published model’s polynomial p and trained by backpropagating the fit error J through 728 simulation steps. A and V are the simulated integrals of σ dW and σ² dt.</p>
+</div>
+</div>
+</div>
+<div class="footer"><p class="footer-text">One Model, Two Markets · CEE 292 final project</p><p class="footer-text">2 / 3</p></div>
+<aside>A point to make first, because the word model is used for two things. The published volatility model is what we test. Our neural networks do not replace it. One network stands in for its slow simulation, and a second network is placed inside it to test its design. All three methods are built around the same Monte Carlo simulator of the published model. First, operator learning. The simulator maps the model's parameters theta and the variance curve xi-zero to a surface of option-implied volatilities, over maturity tau and a strike axis z standardised by the market's own volatility level. We trained a DeepONet and a plain grid network on 30,000 simulator runs. The loss is a Gaussian likelihood: each training label is weighted by its known simulation noise s. The grid network won, 0.75 against 0.87 volatility points on held-out surfaces, and it answers in three milliseconds instead of half a second. The surrogate only searches; every fit we report is re-priced by the simulator. Second, a Bayesian inverse problem: which parameter values are consistent with a day of quotes? Because the published model does not fit inside the bid-ask, each market gets an unknown error scale, which integrates out to give this posterior. Sampling it takes 51,200 evaluations: two minutes with the surrogate, about six and a half hours with the simulator. Third, differentiable simulation. We add a second neural network N to the published model's polynomial, inside the stochastic differential equation, and train it by backpropagating the fit error J from slide one through 728 simulation time steps. With N switched off, this differentiable pricer reproduces the original simulator to two parts in a million.</aside>
+</section>

@@ -1,0 +1,318 @@
+{
+  "2020-03-12": {
+    "quintic_start": {
+      "cost": 8078.82501815296,
+      "spx_rmse_volpts": 3.597589890763591,
+      "vix_rmse_volpts": 11.592729146556906
+    },
+    "joint_poly": {
+      "cost": 7461.2732166071255,
+      "cost_spx": 3022.1275897079418,
+      "cost_vix": 4439.145626899184,
+      "spx_rmse_volpts": 3.4942072335726575,
+      "vix_rmse_volpts": 10.000941162426976,
+      "spx_inside_bidask_pct": 6.4,
+      "vix_inside_bidask_pct": 6.451612903225806
+    },
+    "joint_neural": {
+      "cost": 7461.2732166071255,
+      "cost_spx": 3022.1275897079418,
+      "cost_vix": 4439.145626899184,
+      "spx_rmse_volpts": 3.4942072335726575,
+      "vix_rmse_volpts": 10.000941162426976,
+      "spx_inside_bidask_pct": 6.4,
+      "vix_inside_bidask_pct": 6.451612903225806
+    },
+    "spx_only_poly": {
+      "cost": 55455.168047652885,
+      "cost_spx": 482.1316399163792,
+      "cost_vix": 54973.0364077365,
+      "spx_rmse_volpts": 1.567453436984426,
+      "vix_rmse_volpts": 56.61637843407304,
+      "spx_inside_bidask_pct": 30.4,
+      "vix_inside_bidask_pct": 0.0
+    },
+    "spx_only_neural": {
+      "cost": 49758.923503894235,
+      "cost_spx": 464.1968190388707,
+      "cost_vix": 49294.72668485536,
+      "spx_rmse_volpts": 1.5703228225674926,
+      "vix_rmse_volpts": 53.01404466818319,
+      "spx_inside_bidask_pct": 38.4,
+      "vix_inside_bidask_pct": 0.0
+    },
+    "vix_only_poly": {
+      "cost": 8369.572954279342,
+      "cost_spx": 4211.427306109982,
+      "cost_vix": 4158.145648169358,
+      "spx_rmse_volpts": 4.045763572879807,
+      "vix_rmse_volpts": 7.633764053806258,
+      "spx_inside_bidask_pct": 5.6000000000000005,
+      "vix_inside_bidask_pct": 4.838709677419355
+    },
+    "vix_only_neural": {
+      "cost": 10517.676143179133,
+      "cost_spx": 6659.327905448706,
+      "cost_vix": 3858.348237730429,
+      "spx_rmse_volpts": 5.537263746362935,
+      "vix_rmse_volpts": 6.3580814380170905,
+      "spx_inside_bidask_pct": 4.8,
+      "vix_inside_bidask_pct": 11.29032258064516
+    },
+    "test": {
+      "poly": {
+        "cost": 1677.5500198295513,
+        "spx_rmse_volpts": 3.378077680553219,
+        "vix_rmse_volpts": 5.8744955297533155
+      },
+      "neural": {
+        "cost": 1677.5500198295513,
+        "spx_rmse_volpts": 3.378077680553219,
+        "vix_rmse_volpts": 5.8744955297533155
+      }
+    },
+    "test_quintic_start": {
+      "cost": 1539.0628226363908,
+      "spx_rmse_volpts": 3.287711891867827,
+      "vix_rmse_volpts": 3.033183575922526
+    },
+    "joint_gain_pct": 0.0
+  },
+  "2023-03-15": {
+    "quintic_start": {
+      "cost": 1844.5303428823,
+      "spx_rmse_volpts": 0.6608362931939958,
+      "vix_rmse_volpts": 8.72400479634085
+    },
+    "joint_poly": {
+      "cost": 1596.469988571267,
+      "cost_spx": 410.5349442073612,
+      "cost_vix": 1185.9350443639062,
+      "spx_rmse_volpts": 0.7721159167619279,
+      "vix_rmse_volpts": 7.6113482853589405,
+      "spx_inside_bidask_pct": 33.6,
+      "vix_inside_bidask_pct": 14.285714285714285
+    },
+    "joint_neural": {
+      "cost": 1571.9483830262652,
+      "cost_spx": 397.62040947167054,
+      "cost_vix": 1174.3279735545946,
+      "spx_rmse_volpts": 0.7652192932446475,
+      "vix_rmse_volpts": 7.569218187575134,
+      "spx_inside_bidask_pct": 33.6,
+      "vix_inside_bidask_pct": 14.285714285714285
+    },
+    "spx_only_poly": {
+      "cost": 3661.722190015706,
+      "cost_spx": 272.9841909319856,
+      "cost_vix": 3388.7379990837203,
+      "spx_rmse_volpts": 0.6037914369723326,
+      "vix_rmse_volpts": 14.368868748205024,
+      "spx_inside_bidask_pct": 40.0,
+      "vix_inside_bidask_pct": 7.142857142857142
+    },
+    "spx_only_neural": {
+      "cost": 3661.722190015706,
+      "cost_spx": 272.9841909319856,
+      "cost_vix": 3388.7379990837203,
+      "spx_rmse_volpts": 0.6037914369723326,
+      "vix_rmse_volpts": 14.368868748205024,
+      "spx_inside_bidask_pct": 40.0,
+      "vix_inside_bidask_pct": 7.142857142857142
+    },
+    "vix_only_poly": {
+      "cost": 12890.331090104213,
+      "cost_spx": 12538.709354122822,
+      "cost_vix": 351.62173598139384,
+      "spx_rmse_volpts": 3.736818120645392,
+      "vix_rmse_volpts": 3.169384711791576,
+      "spx_inside_bidask_pct": 5.6000000000000005,
+      "vix_inside_bidask_pct": 55.952380952380956
+    },
+    "vix_only_neural": {
+      "cost": 13827.478292211696,
+      "cost_spx": 13476.593098941039,
+      "cost_vix": 350.8851932706571,
+      "spx_rmse_volpts": 3.870378630738465,
+      "vix_rmse_volpts": 3.2298377776646547,
+      "spx_inside_bidask_pct": 4.0,
+      "vix_inside_bidask_pct": 54.761904761904766
+    },
+    "test": {
+      "poly": {
+        "cost": 486.6878311576164,
+        "spx_rmse_volpts": 0.6393583320195626,
+        "vix_rmse_volpts": 3.21189482315975
+      },
+      "neural": {
+        "cost": 482.5750853785512,
+        "spx_rmse_volpts": 0.6369931326637462,
+        "vix_rmse_volpts": 3.185679475715371
+      }
+    },
+    "test_quintic_start": {
+      "cost": 537.9187431641816,
+      "spx_rmse_volpts": 0.5382380389530292,
+      "vix_rmse_volpts": 5.960124562435722
+    },
+    "joint_gain_pct": 1.535989133560045
+  },
+  "2024-08-07": {
+    "quintic_start": {
+      "cost": 2128.0581407867235,
+      "spx_rmse_volpts": 0.7559482470313683,
+      "vix_rmse_volpts": 24.77026918125628
+    },
+    "joint_poly": {
+      "cost": 1033.6267151271513,
+      "cost_spx": 448.9423065494289,
+      "cost_vix": 584.6844085777225,
+      "spx_rmse_volpts": 0.7052570165478114,
+      "vix_rmse_volpts": 16.847783298688544,
+      "spx_inside_bidask_pct": 33.6,
+      "vix_inside_bidask_pct": 22.22222222222222
+    },
+    "joint_neural": {
+      "cost": 1032.4094962641475,
+      "cost_spx": 444.1627385349541,
+      "cost_vix": 588.2467577291934,
+      "spx_rmse_volpts": 0.7030709999640051,
+      "vix_rmse_volpts": 16.84610588068819,
+      "spx_inside_bidask_pct": 32.0,
+      "vix_inside_bidask_pct": 23.456790123456788
+    },
+    "spx_only_poly": {
+      "cost": 4046.5997335278726,
+      "cost_spx": 307.86388781496765,
+      "cost_vix": 3738.7358457129053,
+      "spx_rmse_volpts": 0.6359136303254351,
+      "vix_rmse_volpts": 35.450229962766144,
+      "spx_inside_bidask_pct": 38.4,
+      "vix_inside_bidask_pct": 0.0
+    },
+    "spx_only_neural": {
+      "cost": 5772.776754637487,
+      "cost_spx": 299.3891962753474,
+      "cost_vix": 5473.38755836214,
+      "spx_rmse_volpts": 0.6307661243312087,
+      "vix_rmse_volpts": 40.88057517522101,
+      "spx_inside_bidask_pct": 44.0,
+      "vix_inside_bidask_pct": 0.0
+    },
+    "vix_only_poly": {
+      "cost": 10494.450396183109,
+      "cost_spx": 10323.6101842424,
+      "cost_vix": 170.84021194070772,
+      "spx_rmse_volpts": 3.4437943973894365,
+      "vix_rmse_volpts": 4.786390671286876,
+      "spx_inside_bidask_pct": 9.6,
+      "vix_inside_bidask_pct": 39.50617283950617
+    },
+    "vix_only_neural": {
+      "cost": 11260.405589801334,
+      "cost_spx": 11091.37386521739,
+      "cost_vix": 169.03172458394428,
+      "spx_rmse_volpts": 3.5787827448947236,
+      "vix_rmse_volpts": 4.684131655283505,
+      "spx_inside_bidask_pct": 7.199999999999999,
+      "vix_inside_bidask_pct": 40.74074074074074
+    },
+    "test": {
+      "poly": {
+        "cost": 342.5117172975758,
+        "spx_rmse_volpts": 0.6664946705743765,
+        "vix_rmse_volpts": 3.121510570412288
+      },
+      "neural": {
+        "cost": 336.1994850967627,
+        "spx_rmse_volpts": 0.6662537069520847,
+        "vix_rmse_volpts": 3.0303579453133485
+      }
+    },
+    "test_quintic_start": {
+      "cost": 1012.0072977675263,
+      "spx_rmse_volpts": 0.6839556908657516,
+      "vix_rmse_volpts": 12.96645525321764
+    },
+    "joint_gain_pct": 0.11776193912075295
+  },
+  "2025-06-04": {
+    "quintic_start": {
+      "cost": 7713.586180073464,
+      "spx_rmse_volpts": 2.1602512700460585,
+      "vix_rmse_volpts": 10.111867647740148
+    },
+    "joint_poly": {
+      "cost": 7165.000982268507,
+      "cost_spx": 3531.851774419506,
+      "cost_vix": 3633.149207849001,
+      "spx_rmse_volpts": 2.141305989792689,
+      "vix_rmse_volpts": 9.45714532683546,
+      "spx_inside_bidask_pct": 8.799999999999999,
+      "vix_inside_bidask_pct": 7.766990291262135
+    },
+    "joint_neural": {
+      "cost": 7098.341750542251,
+      "cost_spx": 3335.199045344165,
+      "cost_vix": 3763.142705198087,
+      "spx_rmse_volpts": 2.1017822711357237,
+      "vix_rmse_volpts": 9.679009013536485,
+      "spx_inside_bidask_pct": 8.0,
+      "vix_inside_bidask_pct": 7.766990291262135
+    },
+    "spx_only_poly": {
+      "cost": 13126.458234226953,
+      "cost_spx": 284.56206145186246,
+      "cost_vix": 12841.896172775092,
+      "spx_rmse_volpts": 0.5917125083651048,
+      "vix_rmse_volpts": 21.369652564928668,
+      "spx_inside_bidask_pct": 36.0,
+      "vix_inside_bidask_pct": 5.825242718446602
+    },
+    "spx_only_neural": {
+      "cost": 22037.313357258958,
+      "cost_spx": 256.2893381636849,
+      "cost_vix": 21781.02401909526,
+      "spx_rmse_volpts": 0.5566744452776949,
+      "vix_rmse_volpts": 29.312099605706226,
+      "spx_inside_bidask_pct": 40.0,
+      "vix_inside_bidask_pct": 4.854368932038835
+    },
+    "vix_only_poly": {
+      "cost": 9136.376953716124,
+      "cost_spx": 6831.112512826099,
+      "cost_vix": 2305.264440890024,
+      "spx_rmse_volpts": 2.9487313622773503,
+      "vix_rmse_volpts": 10.585309164759927,
+      "spx_inside_bidask_pct": 5.6000000000000005,
+      "vix_inside_bidask_pct": 18.446601941747574
+    },
+    "vix_only_neural": {
+      "cost": 9128.86688037003,
+      "cost_spx": 6824.342626002976,
+      "cost_vix": 2304.5242543670533,
+      "spx_rmse_volpts": 2.9475526090356223,
+      "vix_rmse_volpts": 10.579670986420158,
+      "spx_inside_bidask_pct": 5.6000000000000005,
+      "vix_inside_bidask_pct": 18.446601941747574
+    },
+    "test": {
+      "poly": {
+        "cost": 3362.4308209784654,
+        "spx_rmse_volpts": 1.8309086138580537,
+        "vix_rmse_volpts": 10.326418136103326
+      },
+      "neural": {
+        "cost": 3496.7611844959283,
+        "spx_rmse_volpts": 1.8180417440190437,
+        "vix_rmse_volpts": 11.024943234121833
+      }
+    },
+    "test_quintic_start": {
+      "cost": 3512.170857282367,
+      "spx_rmse_volpts": 1.8121554705234997,
+      "vix_rmse_volpts": 10.855749203965171
+    },
+    "joint_gain_pct": 0.9303450465843577
+  }
+}

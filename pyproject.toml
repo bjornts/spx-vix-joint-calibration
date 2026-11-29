@@ -1,0 +1,31 @@
+[project]
+name = "spxvix"
+version = "0.1.0"
+description = "Joint SPX/VIX calibration: OptionMetrics data pipeline and quintic OU model"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.1",
+    "pyarrow>=26.0.1",
+    "scipy>=1.18.1",
+    "torch>=2.15.0",
+    "wrds>=3.1.6",
+]
+
+[project.scripts]
+spxvix-pull = "spxvix.data.cli:pull_main"
+spxvix-clean = "spxvix.data.cli:clean_main"
+
+[build-system]
+requires = ["uv_build>=0.9.28,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.uv.build-backend]
+module-name = "spxvix"

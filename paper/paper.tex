@@ -1,0 +1,279 @@
+\documentclass[10pt]{article}
+\usepackage[letterpaper,margin=0.9in]{geometry}
+\usepackage{newtxtext,newtxmath}
+\usepackage[T1]{fontenc}
+\usepackage{microtype,amsmath,booktabs,graphicx,xcolor,enumitem,caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec,float}
+
+\definecolor{ink}{HTML}{1F3A5F}
+\titleformat{\section}{\large\bfseries\color{ink}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{11pt}{4pt}
+\titlespacing*{\subsection}{0pt}{7pt}{2pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlist{nosep,leftmargin=1.4em,topsep=2pt}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\VIX}{\mathrm{VIX}}
+
+\title{\vspace{-1.2em}\textbf{One Model, Two Markets}\\[3pt]
+\large What a neural surrogate and a differentiable simulator reveal\\ about a joint SPX/VIX volatility model}
+\author{CEE 292 Scientific Machine Learning --- Final Project}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+\begin{abstract}
+\noindent Options on the S\&P~500 (SPX) and options on the VIX are two prices of the same thing, the future volatility of the index, yet few models fit both. We test one that was designed to: the quintic Ornstein--Uhlenbeck model. Its SPX prices have no formula and must be simulated, which makes fitting slow, so we train a neural network to stand in for the simulator. A calibration becomes about 70 times faster, and that pays for everything else: fitting 381 trading days from 2019 to 2025, measuring what one day of quotes determines, and checking every reported number against the simulator itself. The model fits SPX to a median 1.2 volatility points but VIX options only to 9.4. To find out why, we place a neural network inside the model and train it through the simulation. The fit improves by at most 1.5\%, so the model's fixed polynomial is not the cause. Part of the cause lies outside the model altogether: on 94\% of the cases we examine, the two markets as quoted disagree about a quantity the model takes as an input.
+\end{abstract}
+
+%=====================================================================
+\section{What is the puzzle?}
+%=====================================================================
+An SPX option is a bet on where the index will be at some date. Its price reveals how volatile the market expects the index to be on the way there. The VIX is a number computed from a strip of SPX options: it is the market's expected variance of the index over the next 30 days. Writing the index as $dS_t/S_t=\sigma_t\,dW_t$ with random volatility $\sigma_t$, and $\Delta=30/365$,
+\begin{equation}
+\VIX_T^2=\E_T\!\left[\frac1\Delta\int_T^{T+\Delta}\sigma_t^2\,dt\right],
+\qquad\text{so}\qquad
+\E\big[\VIX_T^2\big]=\frac1\Delta\int_T^{T+\Delta}\xi_0(t)\,dt,
+\label{eq:vix}
+\end{equation}
+where $\xi_0(t)=\E[\sigma_t^2]$ is the \emph{forward variance curve}, which can be read off today's SPX options without any model. VIX futures and VIX options are bets on the future value of that number. So the three markets describe one random quantity, $\VIX_T$, from three sides: SPX options fix its second moment through \eqref{eq:vix}, VIX futures fix its mean $F_T=\E[\VIX_T]$, and VIX options fix its whole distribution.
+
+A model of the index therefore prices VIX derivatives whether it wants to or not, and this is where models fail. SPX options show a steep skew: downside protection is expensive, which in a model requires volatility that moves a great deal when the index falls. VIX options say that future volatility is uncertain, but not that uncertain. Classical models satisfy one market and misprice the other. This is the joint calibration puzzle. It has been solved exactly by a model-free construction in discrete time \cite{guyon20}, and several continuous-time models claim good joint fits \cite{gjr20,aj22}. Neural networks have entered from two directions: as fast stand-ins for slow pricers \cite{horvath21,rz21}, and as the model itself, with volatility given by a network that depends on the index and a hidden factor \cite{gm22}.
+
+We take the simplest of the continuous-time candidates, the quintic Ornstein--Uhlenbeck model \cite{aj22}, and ask two questions. Does it fit both markets day after day on real quotes? And where it does not, is that the model's fault? Answering them needs three tools, and building and validating those tools is the technical content of this paper: a neural surrogate that makes fitting fast (Section~4), a Bayesian posterior that says what the fit is worth (Section~6), and a differentiable simulator that lets us change the model itself (Section~7).
+
+%=====================================================================
+\section{What model are we testing?}
+%=====================================================================
+The model has two ingredients. The first is a hidden factor $X_t$, a random process that wanders but is pulled back towards zero; it plays the role of market stress. The second is a rule that turns stress into volatility:
+\begin{equation}
+\frac{dS_t}{S_t}=\sigma_t\big(\rho\,dW_t+\sqrt{1-\rho^2}\,dW_t^\perp\big),\qquad
+\sigma_t=g_0(t)\,p(X_t),\qquad
+p(x)=\alpha_0+\alpha_1x+\alpha_3x^3+\alpha_5x^5 .
+\label{eq:model}
+\end{equation}
+Here $X_t=\varepsilon^{H-1/2}\int_0^t e^{-(1/2-H)(t-s)/\varepsilon}dW_s$ is an Ornstein--Uhlenbeck process, and each piece has a job.
+\begin{itemize}
+\item \emph{The fifth power} makes volatility respond gently to mild stress and explosively to severe stress, which is what gives VIX options their expensive right tail.
+\item \emph{The correlation $\rho<0$} makes volatility rise when the index falls, which produces the SPX skew.
+\item \emph{The parameters $H$ and $\varepsilon$} set how fast the factor moves and how quickly it reverts.
+\item \emph{The scaling $g_0(t)^2=\xi_0(t)/\E[p(X_t)^2]$} forces $\E[\sigma_t^2]=\xi_0(t)$. The average level of volatility at every horizon is therefore not fitted. It is an input, taken from SPX options.
+\end{itemize}
+Only ratios of the $\alpha$'s matter, so $\alpha_1=1$ and the model has six free numbers, $\theta=(\rho,H,\log\varepsilon,\log\alpha_0,\log\alpha_3,\log\alpha_5)$.
+
+The polynomial was chosen for a reason. Averages of powers of a Gaussian have exact formulas, so $\VIX_T^2$ is itself a polynomial in $X_T$, and VIX futures and options reduce to one-dimensional integrals that can be computed to machine precision. SPX options have no such shortcut and must be simulated.
+
+\emph{Calibrating} the model to one day means finding the $\theta$ whose prices are closest to the market's. We measure closeness in units a trader would recognise:
+\begin{equation}
+J(\theta)=\tfrac12\Big[\sum_i\Big(\tfrac{\sigma^{\mathrm{SPX}}_i(\theta)-\sigma^{\mathrm{mkt}}_i}{h_i}\Big)^2
++\sum_j\Big(\tfrac{\sigma^{\mathrm{VIX}}_j(\theta)-\sigma^{\mathrm{mkt}}_j}{h_j}\Big)^2
++\sum_m\Big(\tfrac{F_m(\theta)-F^{\mathrm{mkt}}_m}{0.05}\Big)^2\Big],
+\label{eq:obj}
+\end{equation}
+where $\sigma$ denotes an implied volatility and $h$ is half the bid--ask spread, so a term below one means the model is \emph{inside the market}. Each day contributes about 125 SPX quotes at five maturities between two weeks and six months, about 100 VIX quotes at three monthly expiries, and three VIX futures.
+
+%=====================================================================
+\section{What data, and can it be trusted?}
+%=====================================================================
+We use end-of-day SPX and VIX option quotes from OptionMetrics, on 389 dates: weekly from January 2019 to August 2025, plus every trading day of the 2020 crash. Nothing from the vendor is taken on trust. Forwards and discount factors are recomputed from put--call parity, VIX options are priced off the VIX future of the same expiry, and implied volatilities are re-solved from the quotes.
+
+The test of all this is whether we can rebuild the official VIX from our cleaned SPX quotes with Cboe's published formula \cite{cboe}. We can: the median error is 0.12 volatility points, and 0.75 at the 95th percentile. Eight dates on which quotes and index closes were visibly not simultaneous are excluded, which leaves 381.
+
+One lesson from the data matters for what follows. The forward variance curve $\xi_0$ is sensitive to the far wings of the option strip. Built from quotes with the deepest out-of-the-money options removed, it put $\sqrt{\E[\VIX_T^2]}$ for June 2025 at 18.98, \emph{below} the VIX future of 19.13. Since a mean cannot exceed the root of a second moment, no model could have fitted that input. Built from the full strip, the figure is 19.60. The model's input deserves as much scrutiny as the model, and Section~7 returns to it.
+
+%=====================================================================
+\section{Why is fitting slow, and how does a network help?}
+%=====================================================================
+\subsection{The simulator}
+Given the path of the Brownian motion $W$ that drives the factor, the index is log-normal, so the other source of noise can be integrated out by hand. An option price becomes an average of Black--Scholes prices over simulated paths of $W$ alone:
+\begin{equation}
+\E\big[(S_T-K)^+\big]=\E\Big[C_{BS}\big(e^{\rho A_T-\frac12\rho^2V_T},\,K,\;(1-\rho^2)V_T\big)\Big],\qquad
+A_T=\int_0^T\!\sigma_t\,dW_t,\quad V_T=\int_0^T\!\sigma_t^2\,dt .
+\label{eq:cmc}
+\end{equation}
+The factor $X$ can be stepped exactly. The integrals cannot, and they are the delicate part, because $\sigma$ is a fifth power of a fast process and changes a lot within a day. The standard Euler scheme, which freezes $\sigma$ over each step, is biased by more than a volatility point at daily steps. We use a trapezoid rule for $V$ and a midpoint rule for $A$ with its It\^o correction, which removes most of that bias at the same cost (Table~\ref{tab:conv}).
+
+\begin{table}[h]\centering\small
+\caption{Time-stepping error against a fine reference (64 steps per day), in volatility points, for smiles of one week to three months.}\label{tab:conv}
+\begin{tabular}{lcccc}\toprule
+& \multicolumn{2}{c}{Euler} & \multicolumn{2}{c}{Trapezoid with It\^o correction}\\ \cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Steps per day & mean & max & mean & max\\ \midrule
+1 & 1.07 & 4.04 & 0.21 & 0.75\\
+4 & 0.30 & 1.18 & \textbf{0.04} & \textbf{0.10}\\ \bottomrule
+\end{tabular}
+\end{table}
+
+With this scheme at four steps per day, one evaluation of $J$ takes 0.46 seconds. A single calibration evaluates $J$ thousands of times, because it must search from many starting points. One local search takes 50 to 150 seconds, a thorough search of one day would take the better part of an hour, and a study of hundreds of days is out of reach.
+
+\subsection{The surrogate}
+The simulator is a function: settings in, a surface of implied volatilities out. A network can learn that function once and then answer instantly. Formally we learn the operator
+\begin{equation}
+\mathcal G:\ (\theta,\ \xi_0)\ \longmapsto\ \sigma_{BS}(\tau,z),\qquad z=k\Big/\sqrt{\textstyle\int_0^\tau\xi_0},
+\end{equation}
+where $\tau$ is maturity and $k$ is log-strike. Two choices make this work. The curve $\xi_0$, on ten knots, is an input, so one network serves every date in the sample. And dividing the strike by the market's own volatility level puts every surface on the same range of $z$, so the network spends its capacity on the shape of the smile and not on its level.
+
+The training set is 30{,}000 surfaces from the simulator, with $\theta$ drawn uniformly from the box the calibration is allowed to search and $\xi_0$ drawn from real market curves with random perturbations. Each label $\sigma_n$ comes from Monte Carlo and so has a known standard error $s_n$. A label known to 0.1 points should count for more than one known to 1 point, which is what the Gaussian likelihood does:
+\begin{equation}
+\mathcal L=\frac{1}{\sum m_n}\sum_n m_n\,\frac{(\hat\sigma_n-\sigma_n)^2}{s_n^2+s_0^2},
+\end{equation}
+with a floor $s_0$ of 0.2 points and a mask $m$ that drops unreliable labels. The mask matters more than it looks. In one corner of parameter space ($\alpha_0\to0$) an earlier version of our scheme produced errors several hundred times the true value, and a surrogate trained on those labels would have learned them faithfully.
+
+We trained two architectures on the same data (Table~\ref{tab:sur}). A plain network that outputs the whole grid of 10 maturities by 17 strikes at once, in the style of \cite{horvath21}, beats a DeepONet \cite{lu21} whose trunk network takes the query point $(\tau,z)$. The DeepONet's advantage is that it can be evaluated anywhere, and on a fixed grid that advantage earns nothing.
+
+\begin{table}[h]\centering\small
+\caption{Surrogate accuracy on 2{,}048 held-out surfaces, in volatility points. The labels themselves carry 0.32 points of noise, so the networks' own error is the ``excess''.}\label{tab:sur}
+\begin{tabular}{lcccc}\toprule
+Network & parameters & RMSE & excess over noise & time per surface\\\midrule
+Grid network & 245k & \textbf{0.75} & \textbf{0.67} & \textbf{0.05 ms}\\
+DeepONet & 301k & 0.87 & 0.81 & 0.33 ms\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The network searches, the simulator grades}
+With the surrogate supplying the SPX terms and the exact integrals supplying the VIX terms, one evaluation of $J$ costs 2.8 milliseconds instead of 460. A search from 32 starting points takes about half a minute. We then re-price the winner once with the simulator, and that single evaluation is all it takes to remove the surrogate from every number we report. Searching is expensive and checking is cheap, and the surrogate is used only for the first.
+
+The check is passed. On 4 June 2025 the surrogate search and a direct Monte Carlo search land on the same fit (SPX error 2.14 against 2.13, VIX 10.1 against 9.5), with the surrogate spending 38 seconds on 32 starting points and Monte Carlo 4.5 minutes on three. Across all 381 dates, the surrogate and the simulator agree at the calibrated point to a median 0.32 volatility points.
+
+%=====================================================================
+\section{Does the model fit the markets?}
+%=====================================================================
+Figure~\ref{fig:fit} shows what a fit looks like on one of the better days. The model captures every qualitative feature: the downward slope of the SPX smiles, the upward slope of the VIX smiles, the level of the VIX futures. The SPX fit is close. The VIX fit has the right shape and the wrong level.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{figs/fit_surrogate_2023-03-15.png}
+\caption{15 March 2023. Market quotes with bid--ask (blue) and the calibrated model re-priced by simulation (orange). Top: SPX smiles at 16 to 184 days. Bottom: VIX smiles at 35 to 98 days; dotted lines mark the market and model VIX futures.}\label{fig:fit}
+\end{figure}
+
+One day is an example. Figure~\ref{fig:ts} is the evidence: all 381 dates, each calibrated independently from 32 starting points and re-priced by simulation.
+\begin{itemize}
+\item \emph{SPX fits moderately well.} The median error is 1.17 volatility points, and 38\% of dates are below one point.
+\item \emph{VIX options do not fit.} The median error is 9.4 points. A median 12\% of VIX quotes land inside the bid--ask, and on no date do a majority.
+\item \emph{VIX futures come out low.} The median absolute error is 0.42 points, and the errors are mostly negative.
+\item \emph{One parameter will not sit still.} The correlation $\rho$ moves by a median 0.04 from week to week. The roughness parameter $H$ jumps between the two ends of its allowed range (bottom panel), and on 52\% of dates at least one parameter rests on a bound.
+\end{itemize}
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.74\linewidth]{figs/timeseries.png}
+\caption{All 381 dates. From the top: the front VIX future, for context; fit error for SPX and VIX options; the model's mean VIX futures error, with the model-free gap of Section~7; the calibrated $\rho$ and $H$.}\label{fig:ts}
+\end{figure}
+
+These results raise two questions, and the remaining sections take them in turn. If $H$ can jump from one end of its range to the other without the fit getting worse, how much do the quotes tell us about it? And why are the VIX errors so large, and the futures errors so consistently of one sign?
+
+%=====================================================================
+\section{How much does one day of quotes determine?}
+%=====================================================================
+A best fit is a single point. The useful object is the set of all parameter values that fit about as well, which is a Bayesian posterior. To write one down we need a likelihood, and the obvious choice is wrong. Taking the bid--ask spread as the noise would assert that the model fits inside the market, which it does not, and would produce absurdly narrow posteriors. We instead give each market $b\in\{\text{SPX},\text{VIX},\text{futures}\}$ an unknown error scale $s_b$ for its residuals $r_i$ in \eqref{eq:obj}, with the standard uninformative prior $p(s_b)\propto1/s_b$. The scales then integrate out exactly:
+\begin{equation}
+p(\theta\mid\text{quotes})\ \propto\ \prod_b\Big(\sum_{i\in b}r_i(\theta)^2\Big)^{-n_b/2}
+\quad\text{on the calibration box.}
+\label{eq:post}
+\end{equation}
+We sample \eqref{eq:post} with an ensemble sampler that needs no gradients \cite{gw10}. A chain is 51{,}200 evaluations of the model. With the surrogate that is two minutes. With the simulator it would be about six and a half hours, per chain, per day.
+
+\begin{table}[h]\centering\small
+\caption{Posterior 90\% intervals for three parameters, the median width of the resulting 90\% band on SPX quotes (volatility points), and how often held-out quotes fall inside the 50\% and 90\% predictive bands.}\label{tab:uq}
+\begin{tabular}{lcccccc}\toprule
+& \multicolumn{3}{c}{Parameters} & \multicolumn{2}{c}{SPX band} & Coverage\\\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Date & $\rho$ & $\varepsilon$ & $H$ & parameters only & predictive & 50 / 90\\\midrule
+2025-06-04 & $[-0.91,-0.76]$ & $[\frac1{71},\frac1{17}]$ & $[-0.44,0.26]$ & 1.75 & 4.4 & 52 / 88\%\\
+2020-03-12 & $[-0.66,-0.52]$ & $[\frac1{32},\frac1{9}]$ & $[-0.20,0.31]$ & 1.26 & 16.8 & 34 / 81\%\\
+2023-03-15 & $[-0.80,-0.76]$ & $[\frac1{30},\frac1{14}]$ & $[-0.27,0.12]$ & 0.27 & 1.6 & 43 / 87\%\\
+2024-08-07 & $[-0.83,-0.79]$ & $[\frac1{62},\frac1{28}]$ & $[0.09,0.31]$ & 0.28 & 1.7 & 46 / 77\%\\\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:uq} answers the first question. The quotes pin down the correlation $\rho$, to about $\pm0.02$ on calm days, and the time scale $\varepsilon$ to within a factor of two to four. They barely constrain $H$, whose interval on 4 June 2025 covers three quarters of its allowed range, and they do not constrain the shape parameters $\alpha_3$ and $\alpha_5$ at all. The jumps of $H$ in Figure~\ref{fig:ts} are therefore not the market changing its mind from week to week. They are a fitting routine choosing arbitrarily along a ridge of nearly equal fits.
+
+Two checks say the posteriors can be believed. First, the surrogate carries the uncertainty correctly and not only the best fit: re-pricing posterior draws with the simulator gives the same spread on SPX quotes, to within 7\% on each of the four dates. Second, the predictive bands are close to honest. We held out each SPX maturity in turn, refitted without it, and counted how many of the 450 held-out quotes fell inside the bands: 44\% and 83\%, against nominal levels of 50\% and 90\%. The bands are slightly too narrow, because errors on neighbouring strikes are correlated and the likelihood treats them as independent. A standard correction for that correlation overshoots, to 99\% and 100\%, so the two versions bracket the truth.
+
+The last piece of evidence is the most consequential. The band that reflects parameter uncertainty alone contains only 29\% of held-out quotes at the 90\% level. Most of what the model gets wrong out of sample comes from the model being wrong, not from the parameters being uncertain. That sends us to the second question.
+
+%=====================================================================
+\section{Why does the model not fit VIX?}
+%=====================================================================
+There are two suspects. The quintic may be too rigid a rule for turning stress into volatility. Or the trouble may lie elsewhere, in the structure of the model or in what it is fed. The surrogate cannot tell these apart, because it knows only the quintic. Changing the model means going back to the simulator, and making the simulator differentiable.
+
+\subsection{A network inside the model}
+We replace the polynomial by a function that can take any smooth shape:
+\begin{equation}
+\sigma_t=g_0(t)\,f(X_t/s),\qquad f(u)=c_0+c_1u+c_3u^3+c_5u^5+\mathcal N_\phi(u),
+\label{eq:nvol}
+\end{equation}
+where $s$ is the long-run standard deviation of $X$ and $\mathcal N_\phi$ is a small network whose output starts at zero. The construction is deliberate: before training, \eqref{eq:nvol} \emph{is} the quintic model, so any improvement in fit can only come from the added freedom. We train $\rho$, $H$, $\varepsilon$, the coefficients and the network together, on the same objective \eqref{eq:obj}, by back-propagating through the simulation \eqref{eq:cmc}.
+
+Three obstacles had to be removed to make that possible. Storing a network evaluation for every path at each of 728 time steps would exhaust memory; but $f$ is a function of one number, so we tabulate it once per training step and interpolate along the paths. Implied volatility has no formula and cannot be differentiated directly; we solve for it outside the computation and take one Newton step inside, which gives exact values and exact gradients. And $\VIX_T^2$ is no longer a polynomial, so its inner average is computed by Gauss--Hermite quadrature. With the network switched off, the new pricer reproduces the old one: VIX prices to two parts in a million, and SPX volatilities within Monte Carlo error.
+
+\begin{table}[h]\centering\small
+\caption{The objective $J$ on four dates, always re-priced with 200{,}000 paths. ``Consistent $\xi_0$'' is the input curve rescaled to agree with the VIX market (Section~7.3).}\label{tab:nvol}
+\begin{tabular}{lccccc}\toprule
+& surrogate & \multicolumn{2}{c}{market $\xi_0$} & \multicolumn{2}{c}{consistent $\xi_0$}\\\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Date & search & polynomial & with network & polynomial & with network\\\midrule
+2025-06-04 (calm) & 7{,}714 & 7{,}165 & 7{,}098 & 7{,}442 & 7{,}391\\
+2020-03-12 (crash) & 8{,}079 & 7{,}461 & 7{,}461 & 3{,}369 & 3{,}174\\
+2023-03-15 (bank stress) & 1{,}845 & 1{,}596 & 1{,}572 & 1{,}189 & 1{,}175\\
+2024-08-07 (after a spike) & 2{,}128 & 1{,}034 & 1{,}032 & 1{,}048 & 1{,}047\\\bottomrule
+\end{tabular}
+\end{table}
+
+The first suspect is cleared. In Table~\ref{tab:nvol} the network lowers the objective by 0.9\%, 0.0\%, 1.5\% and 0.1\%. On maturities that were never in the objective it does no better than the polynomial. The network is not idle for want of capacity, since fitted to a single VIX expiry it cuts the objective by 15 to 22\%. In the joint problem it simply has nothing to gain.
+
+The gradients earn their keep in another way. Used only to polish the polynomial's parameters, they improve on the surrogate search by 7 to 13\% on three dates and halve the objective on the fourth. The surrogate finds the right region; the simulator's gradients find its bottom.
+
+\subsection{A floor that no model can cross}
+The decisive clue comes from asking less of the model. Drop SPX from the objective and fit VIX alone: the futures still come out too low, on 10 of 12 expiries, by 0.2 to 2.9 points. No rule $f$ can repair that, because of equation~\eqref{eq:vix}. The input $\xi_0$ fixes $\E[\VIX_T^2]$ whatever the dynamics. The future $\E[\VIX_T]$ must sit below the root of that second moment, by a distance that the spread of the VIX smile dictates. If the second moment handed to the model is too small, it cannot place both the future and the smile.
+
+Whether it is too small can be checked without any model, because VIX options price the same second moment directly:
+\begin{equation}
+\E\big[\VIX_T^2\big]=F_T^2+2\int_0^{F_T}P(K)\,dK+2\int_{F_T}^{\infty}C(K)\,dK ,
+\label{eq:cm}
+\end{equation}
+with $P$ and $C$ the VIX put and call prices. Equations \eqref{eq:vix} and \eqref{eq:cm} are two model-free prices of one quantity, so the two markets ought to agree. We compared them on the four nearest VIX expiries of all 381 dates.
+\begin{itemize}
+\item On 94\% of the 1{,}524 cases, the SPX figure lies below the VIX figure even when VIX options are valued at their bid.
+\item The median gap in $\sqrt{\E[\VIX_T^2]}$ grows with maturity, from 0.44 volatility points at one month to 1.17 at four.
+\item Across dates, the model's VIX futures error follows this gap with a correlation of 0.91 (Figure~\ref{fig:ts}, third panel).
+\end{itemize}
+The low futures of Section~5 are not a failure to find the right parameters. The model inherits them from its input.
+
+\subsection{Removing the floor}
+If that reading is right, correcting the input should repair the VIX fit. We rescale $\xi_0$ so that \eqref{eq:vix} agrees with \eqref{eq:cm}, which shifts the SPX volatility level by 0.2 to 1.1 points at two to six months, and fit again.
+
+Fitted alone, VIX now works on three of the four dates. On 15 March 2023 its part of the objective falls from 352 to 15, with 94\% of VIX quotes inside the bid--ask and the futures matched to two cents. It falls from 171 to 58 on 7 August 2024, and from 4{,}158 to 758 on 12 March 2020. On 4 June 2025 it does not move, and we do not know why.
+
+The joint fit is another matter. It improves by 55\% and 25\% on two dates and not at all on the other two (Table~\ref{tab:nvol}). Each market can now be fitted well on its own: outside the crash, SPX alone reaches 0.6 volatility points, and VIX alone fits once its input is consistent. But the two fits want different values of $H$ and $\varepsilon$, and neither a free $f$ nor a corrected input reconciles them. That is the puzzle of Section~1, isolated. In this model, volatility is a function of the factor $X$ alone. The neural model that is reported to fit both markets within the bid--ask \cite{gm22} lets volatility depend on the index as well, and that dependence, not a more flexible function of $X$, appears to be what is missing here.
+
+\subsection{Is the gap real?}
+A discrepancy as one-sided as 94\% invites suspicion of our own data work, so we rebuilt the SPX side from raw quotes in several ways on all 1{,}524 cases. It is not a numerical artefact. Replacing Cboe's discrete sum over strikes by a fine integral, and extrapolating beyond the last quoted strike, moves the median gap by 0.02 to 0.05 points. The VIX side is not inflated either: applied to the model's own VIX prices, where the truth is known, \eqref{eq:cm} comes out 0.05 points low on average and never high. Nor do the options we discard explain it. Valuing SPX options that show no bid at half their ask shifts the median, but by an amount uncorrelated with the gap, and it makes the overall discrepancy larger.
+
+What we can say is that the gap is not an arbitrage. The SPX figure is a difference of two option strips, so its own bid--ask band is wide, 0.8 points at one month and 3.3 at four, and the VIX figure lies inside that band in half to three quarters of cases, always towards the top. Its cause is open. Two candidates lie outside our data: we infer VIX futures from option prices and have not compared them with exchange settlements, and VIX derivatives settle to an opening auction, not to the closing quotes we observe.
+
+%=====================================================================
+\section{What did we learn?}
+%=====================================================================
+Our methods did what they were built to do. A surrogate network trained in about a minute replaced a simulator inside a calibration and made it 70 times faster, while staying within a third of a volatility point of the simulator where it mattered. That speed turned a four-date demonstration into a six-year study, and made Bayesian posteriors a two-minute computation instead of an overnight one. A differentiable version of the same simulator let us put a second network inside the published model, and incidentally gave better fits than the surrogate alone. At every stage the traditional method, Monte Carlo, served as the judge.
+
+What those methods revealed about the published model is less flattering, and more specific than ``it does not fit''. The quintic model reproduces the shapes of both markets and the levels of only one. Two of its six parameters are determined by a day's quotes and the rest are not. Its polynomial is not to blame: a network in its place changes nothing. Part of its VIX error is not the model's at all, but comes from an input on which the two markets disagree. And once that is corrected, what remains is the original puzzle in a clean form, a tension between two markets that a volatility depending on a single factor does not resolve.
+
+Three limits qualify these conclusions. We fit maturities from two weeks to six months with one set of parameters, a wider range than the three months the model's authors describe \cite{aj25}, so ours may be a harder test than theirs. The network experiments ran for 400 optimiser steps on four dates, and although the network demonstrably uses its freedom when it helps, we have not shown those runs fully converged. And the gap between the markets is measured but not explained.
+
+The next steps follow directly. Settle the gap with exchange data. Let the volatility depend on the index path as well as the factor, which the differentiable simulator can accommodate at the cost of simulating the index itself. And train the surrogate on gradients as well as values, now that the simulator supplies them, so that the fast search lands on the optimum and not merely near it.
+
+\textbf{Reproducibility.} Every result is a command in the repository's README, from data pull to the figures here, with 31 automated tests. The option data are licensed and are not redistributed.
+
+\begin{thebibliography}{10}\small
+\bibitem{aj22} E.~Abi Jaber, C.~Illand, S.~Li. The quintic Ornstein--Uhlenbeck volatility model that jointly calibrates SPX \& VIX smiles. arXiv:2212.10917, 2022.
+\bibitem{aj25} E.~Abi Jaber, S.~Li, et al. Capturing smile dynamics with the quintic volatility model: SPX, skew-stickiness ratio and VIX. arXiv:2503.14158, 2025.
+\bibitem{cboe} Cboe Global Markets. VIX Index methodology (white paper).
+\bibitem{gjr20} J.~Gatheral, P.~Jusselin, M.~Rosenbaum. The quadratic rough Heston model and the joint S\&P~500/VIX smile calibration problem. arXiv:2001.01789; \emph{Risk}, 2020.
+\bibitem{gw10} J.~Goodman, J.~Weare. Ensemble samplers with affine invariance. \emph{Communications in Applied Mathematics and Computational Science} 5(1):65--80, 2010.
+\bibitem{guyon20} J.~Guyon. The joint S\&P~500/VIX smile calibration puzzle solved. \emph{Risk}, April 2020.
+\bibitem{gm22} J.~Guyon, S.~Mustapha. Neural joint S\&P~500/VIX smile calibration. SSRN 4309576, 2022.
+\bibitem{horvath21} B.~Horvath, A.~Muguruza, M.~Tomas. Deep learning volatility: a deep neural network perspective on pricing and calibration in (rough) volatility models. \emph{Quantitative Finance} 21(1):11--27, 2021.
+\bibitem{lu21} L.~Lu, P.~Jin, G.~Pang, Z.~Zhang, G.~E.~Karniadakis. Learning nonlinear operators via DeepONet based on the universal approximation theorem of operators. \emph{Nature Machine Intelligence} 3:218--229, 2021.
+\bibitem{rz21} M.~Rosenbaum, J.~Zhang. Deep calibration of the quadratic rough Heston model. arXiv:2107.01611, 2021.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,69 @@
+section {
+  padding: 128px 128px 160px;
+  background: #FBFBF8;
+  color: #14213D;
+  font-family: 'Inter', Arial, sans-serif;
+}
+section.dark { background: #14213D; color: #F4F1EA; }
+
+.eyebrow { font-size: 24px; font-weight: 600; letter-spacing: 3px; color: #B5481A; margin-bottom: 20px; }
+.dark .eyebrow { color: #F2A15E; }
+
+h2 {
+  font-family: 'Space Grotesk', Arial, sans-serif;
+  font-size: 60px;
+  font-weight: 600;
+  line-height: 1.1;
+  margin-bottom: 44px;
+}
+h2.with-lead { margin-bottom: 14px; }
+.lead { font-size: 28px; line-height: 1.38; color: #344054; margin-bottom: 24px; }
+.dark .lead { color: #C9D3E3; }
+.eyebrow-tight { margin-bottom: 14px; }
+
+.footer {
+  position: absolute;
+  left: 128px;
+  bottom: 64px;
+  width: 1664px;
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+}
+.footer-text { font-size: 24px; color: #6B7686; }
+.dark .footer-text { color: #9FB0C8; }
+
+.eq { object-fit: contain; }
+.label { font-size: 24px; font-weight: 600; letter-spacing: 2px; color: #B5481A; }
+
+/* Slide 1: the mathematics of the problem beside one day's fit */
+.cols { display: flex; flex-direction: row; gap: 72px; }
+.col-math { width: 800px; display: flex; flex-direction: column; gap: 18px; }
+.block { display: flex; flex-direction: column; gap: 8px; }
+.note { font-size: 24px; line-height: 1.36; color: #5B6676; }
+.col-fig { width: 792px; display: flex; flex-direction: column; gap: 14px; }
+.fig-wide { width: 792px; height: 270px; object-fit: contain; }
+.caption { font-size: 24px; line-height: 1.36; color: #5B6676; }
+.obstacle { background: #EFEBE2; border-radius: 16px; padding: 22px 32px 24px; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.box-text { font-size: 26px; line-height: 1.4; color: #14213D; }
+
+/* Slide 2: three methods, each with its equation */
+.rows { display: flex; flex-direction: column; }
+.row { display: flex; flex-direction: row; gap: 48px; }
+.row-rule { border-top: 2px solid #2B3D63; margin-top: 16px; padding-top: 16px; }
+.row-head { width: 330px; display: flex; flex-direction: column; gap: 8px; }
+.row-kind { font-size: 24px; font-weight: 600; letter-spacing: 2px; line-height: 1.25; color: #F2A15E; }
+.row-title { font-family: 'Space Grotesk', Arial, sans-serif; font-size: 34px; font-weight: 600; line-height: 1.1; color: #F4F1EA; }
+.row-body { width: 1286px; display: flex; flex-direction: column; gap: 12px; }
+.eq-line { display: flex; flex-direction: row; gap: 64px; align-items: center; }
+.row-text { font-size: 25px; line-height: 1.38; color: #C9D3E3; }
+
+/* Slide 3: questions and answers, the evidence, and the identity that explains the miss */
+.cols-results { display: flex; flex-direction: row; gap: 64px; }
+.chain { width: 1061px; display: flex; flex-direction: column; gap: 18px; }
+.qa { display: flex; flex-direction: column; gap: 4px; }
+.answer { font-size: 26px; line-height: 1.38; color: #344054; }
+.fig-results { width: 539px; height: 390px; object-fit: contain; }
+.why { display: flex; flex-direction: column; gap: 10px; margin-top: 24px; }
+.why-row { display: flex; flex-direction: row; gap: 56px; align-items: center; }
+.why-text { width: 697px; font-size: 25px; line-height: 1.38; color: #344054; }
