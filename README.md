@@ -8,6 +8,21 @@ Joint SPX/VIX calibration project.
   quadrature, a forward variance curve built from market data, and a direct Monte Carlo
   joint calibration as the baseline.
 
+## Getting the data
+
+The data folder is not in git: it is licensed OptionMetrics data, and one file is over
+GitHub's 100 MB limit. For the two of us working on this project, a copy is attached to
+the private release `data-v1` (589 MB). From this folder:
+
+```bash
+gh release download data-v1 -R bjornts/spx-vix-joint-calibration
+tar -xf spxvix-data.tar && rm spxvix-data.tar
+```
+
+That gives you everything the notebook and scripts read, including the trained networks.
+Do not redistribute it, and delete the release before this repository is ever made public.
+With your own WRDS access you can instead rebuild it with the commands below.
+
 ## Setup (once)
 
 ```bash
