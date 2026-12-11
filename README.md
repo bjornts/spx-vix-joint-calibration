@@ -1,29 +1,70 @@
-# spxvix
+# Joint SPX/VIX calibration of the quintic OU volatility model
 
-Joint SPX/VIX calibration project.
+Course project for CEE 292 (Scientific Machine Learning), Stanford, Fall 2026.
 
-- `spxvix.data`: SPX and VIX option data from OptionMetrics (WRDS), cleaned into
-  calibration-ready OTM implied-vol surfaces.
-- `spxvix.models`: the quintic OU model. It has a Monte Carlo SPX pricer, VIX pricing by
-  quadrature, a forward variance curve built from market data, and a direct Monte Carlo
-  joint calibration as the baseline.
+**The question.** Can one stochastic volatility model price S&P 500 (SPX) options and VIX
+options at the same time? We take a published model, the quintic Ornstein–Uhlenbeck model
+of Abi Jaber, Illand and Li (2022), and calibrate it jointly to both markets on every week
+from January 2019 to August 2025 (381 dates).
 
-## Getting the data
+**What we built.**
+- A data pipeline that turns raw OptionMetrics quotes into calibration-ready implied-vol
+  surfaces, with forwards from put–call parity and a VIX rebuilt to within 0.12 vol points
+  of the official close.
+- A Monte Carlo pricer for the model, validated against closed-form limits.
+- A neural surrogate (a grid MLP and a DeepONet) that maps model parameters and the
+  forward variance curve to the SPX smile in 0.05 ms, about 70× faster per calibration.
+  The network searches; every answer is re-priced by the simulator.
+- A Bayesian posterior over the parameters, sampled by MCMC on the surrogate in 2 minutes
+  instead of about 6.5 hours.
+- A differentiable simulator with a neural network inside the volatility function,
+  trained by back-propagating through the Monte Carlo pricer.
 
-The data folder is not in git: it is licensed OptionMetrics data, and one file is over
-GitHub's 100 MB limit. For the two of us working on this project, a copy is attached to
-the private release `data-v1` (589 MB). From this folder:
+**What we found.**
+- SPX fits well: median error 1.16 vol points over 381 dates. VIX does not: median 9.4,
+  and no date has most VIX quotes inside the bid–ask.
+- A neural volatility function fits the training quotes up to 29% better, but predicts
+  unseen maturities better on some dates and worse on others, and VIX still misses. The
+  network has the capacity: on the one VIX smile no quintic can follow (4 June 2025, 14 days)
+  it cuts the error from 17.7 to 4.5 vol points. The polynomial is a small part of the problem.
+- Before any model is involved, the two markets disagree: the VIX² implied by SPX options
+  at mid sits below the VIX bid on 94% of 1,524 expiries, and this gap tracks the model's VIX
+  futures error (correlation 0.91). Remove the gap and VIX fits on its own on three of four
+  test dates. We ruled out the obvious data artefacts; the cause is still open.
+
+**Where to look.**
+- `paper/paper.pdf`: the 8-page write-up.
+- `slides/showcase.pdf`: three slides (problem, method, results).
+- `notebook/spxvix_showcase.ipynb`: the project as one executed notebook. Its outputs can be
+  read without the data.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `src/spxvix/data/` | WRDS download, cleaning, forwards, QA |
+| `src/spxvix/models/` | Quintic OU pricer, forward variance curve, Monte Carlo calibration, neural volatility model |
+| `src/spxvix/surrogate/` | Training data, networks, surrogate calibration, posterior |
+| `scripts/` | One script per experiment; each writes to `reports/` |
+| `reports/` | Saved results: per-date calibrations, posterior chains, consistency tables, figures |
+| `tests/` | Tests for the numerical core, pipeline, surrogate, posterior and neural model |
+| `paper/`, `slides/`, `notebook/` | Write-up, showcase slides, notebook |
+
+## Data
+
+The option data is licensed from OptionMetrics through WRDS and is not in this repository.
+With a WRDS account, the commands below download and rebuild it (about 7.4M SPX and 404k
+VIX quotes). Everything in `reports/` was computed from it and can be read without it.
+
+Project members can download a prepared copy from the private repository
+`bjornts/spx-vix-data` instead:
 
 ```bash
-gh release download data-v1 -R bjornts/spx-vix-joint-calibration
+gh release download data-v1 -R bjornts/spx-vix-data
 tar -xf spxvix-data.tar && rm spxvix-data.tar
 ```
 
-That gives you everything the notebook and scripts read, including the trained networks.
-Do not redistribute it, and delete the release before this repository is ever made public.
-With your own WRDS access you can instead rebuild it with the commands below.
-
-## Setup (once)
+### Setup (once)
 
 ```bash
 uv sync
@@ -33,7 +74,7 @@ uv run python -W ignore -c "import wrds; db = wrds.Connection(); db.create_pgpas
 The second command asks for your WRDS username and password (and a Duo push), then
 saves them to `~/.pgpass`, so later runs need no login.
 
-## Run
+### Download, clean, test
 
 ```bash
 uv run spxvix-pull                       # weekly 2019-01-01 -> latest, plus daily Feb-Apr 2020
@@ -45,7 +86,7 @@ uv run pytest                            # numerical-core and end-to-end tests
 Pulls are incremental: raw files are per underlying per year, and re-runs fetch only
 dates not yet on disk.
 
-## Outputs (`data/`, git-ignored)
+### Outputs (`data/`, git-ignored)
 
 | File | Contents |
 | --- | --- |
@@ -55,7 +96,7 @@ dates not yet on disk.
 | `clean/index_closes.parquet` | SPX and VIX closes |
 | `qa/report.md`, `qa/report.json`, `qa/vix_replication.csv` | Data-quality report |
 
-## What the cleaning does, and why
+### What the cleaning does, and why
 
 1. **Maturity clock.** OptionMetrics quotes are 16:00 ET closes. AM-settled options
    (SPX monthlies, VIX) settle at the next open, about 09:30 ET, so tau loses 6.5 hours.
@@ -79,7 +120,7 @@ dates not yet on disk.
 6. **Static arbitrage** that is tradable on bid/ask (vertical spreads, butterflies) is
    *flagged* (`arb_flag`), not dropped. Whether to drop it is a modelling decision.
 
-## QA checks (`data/qa/report.md`)
+### QA checks (`data/qa/report.md`)
 
 - **Row accounting:** raw rows → reason codes → clean rows.
 - **Forwards:** method mix, parity-band pass rate and width, box rate minus zero-curve rate.
@@ -89,9 +130,9 @@ dates not yet on disk.
   with the official VIX close. If forwards, DFs or maturities are wrong, this check fails.
 - **ATM calendar arbitrage:** total variance decreasing in maturity beyond the bid–ask.
 
-Configuration (thresholds, clock, date windows) lives in `src/spxvix_data/config.py`.
+Configuration (thresholds, clock, date windows) lives in `src/spxvix/data/config.py`.
 
-## What the data taught us (read before calibrating)
+### What the data taught us
 
 Sample: four calm days in June 2025 and 9–13 March 2020.
 
@@ -118,7 +159,7 @@ Sample: four calm days in June 2025 and 9–13 March 2020.
    - 12 Mar 2020: spot 75.5, front month 58.7, about 28 at seven months (backwardation).
    - 4 Jun 2025: spot 17.6, then 19.1 rising to about 21.7 (contango).
 
-## Full-sample QA (389 dates, Jan 2019 – Aug 2025)
+### Full-sample QA (389 dates, Jan 2019 – Aug 2025)
 
 **Data volume.** 7.39M raw SPX rows clean to 2.87M OTM quotes; 404k raw VIX rows clean
 to 148k. Every row carries a reason code.
@@ -221,9 +262,6 @@ Inputs: 125 SPX quotes over 5 expiries (16–177 days), 103 VIX option quotes ov
    gets the shapes right (SPX skew, upward VIX smiles, futures within 0.5) but not both
    sets of levels within bid–ask from one parameter set. This is the puzzle the project
    is about. See `reports/fit_2025-06-04.png`.
-3. **Next:** the neural surrogate (the 60 s calibration should become milliseconds),
-   multi-date runs, and checking whether restricting maturities, or letting ξ₀ float,
-   closes the VIX gap.
 
 ## Neural surrogate (`spxvix.surrogate`)
 
@@ -478,20 +516,21 @@ hours for the same chain.
 **Caveat.** Integrated autocorrelation times are 75–121 steps, giving 265–424 effective
 samples per chain. That is enough for 90% bands, not for tails.
 
-## Submission notebook
+## Notebook
 
 ```bash
 uv run --with nbformat --with nbconvert --with ipykernel python scripts/build_notebook.py
 cd notebook && uv run --with nbconvert --with ipykernel jupyter nbconvert --to notebook --execute --inplace spxvix_showcase.ipynb
 ```
 
-`notebook/spxvix_showcase.ipynb` is the project's code as one executed notebook, for upload.
+`notebook/spxvix_showcase.ipynb` is the project's code as one executed notebook.
 It tells the project as one argument, with a link to this repository and to the source of each
 step. The quick steps run live (a few minutes in all); the slow ones load results saved by the
-scripts above. Plotting and table code lives in `notebook/nb_helpers.py`. It needs the licensed data and the trained networks under `data/` to run,
+scripts above. Plotting and table code lives in `notebook/nb_helpers.py`. It needs the licensed data and the
+trained networks under `data/` to run,
 but its stored outputs can be read without them.
 
-## Slides (3-slide showcase)
+## Slides
 
 ```bash
 uv run python scripts/slide_figures.py      # slides/fit_example.png, slides/six_years.png
@@ -499,12 +538,11 @@ uv run python scripts/slide_equations.py    # slides/eq/*.png (needs pdflatex an
 uv run python scripts/export_slides.py      # slides/showcase.pdf (needs Google Chrome)
 ```
 
-`slides/showcase.pdf` is the three-slide showcase the course asks for: problem setting, method,
-results, each with its equations. The deck's source is `slides/deck/project` (one HTML file per
-slide plus `deck.css`); the same files back a private, editable Claude artifact.
+`slides/showcase.pdf` is the three-slide showcase: problem setting, method, results, each with
+its equations. The deck's source is `slides/deck/project` (one HTML file per slide plus
+`deck.css`).
 
 ## Write-up
 
-`paper/paper.pdf` (source `paper/paper.tex`, figures in `paper/figs/`) is a 5-page
-write-up of the project: the puzzle, data findings, model and numerics, the
-surrogate, and results. Rebuild with `cd paper && pdflatex paper.tex` (run twice).
+`paper/paper.pdf` (source `paper/paper.tex`, figures in `paper/figs/`) is the 8-page
+write-up of the project. Rebuild with `cd paper && pdflatex paper.tex` (run twice).
