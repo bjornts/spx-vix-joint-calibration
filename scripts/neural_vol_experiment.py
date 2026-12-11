@@ -95,7 +95,8 @@ def f_curve(model) -> list:
         return (model.f(u) / norm).tolist()
 
 
-def run(date: str, theta0=None, xi_mode: str = "market"):
+def run(date: str, theta0=None, xi_mode: str = "market", only_joint: bool = False, net_steps: int | None = None,
+        net_lr: float = 1e-2, net_lr_scale: float = 0.3, suffix: str = ""):
     OUT.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(0)
     m = cm.load_market_day(CLEAN, date)
@@ -114,7 +115,10 @@ def run(date: str, theta0=None, xi_mode: str = "market"):
         m = dataclasses.replace(m, xi0=xi_adj)
     mt = test_day(date, m)
     objectives = {k: v for k, v in OBJECTIVES.items() if xi_mode == "market" or k != "spx_only"}
-    out_path = OUT / {"market": f"{date}.json", "vix": f"{date}_xiadj.json", "zero_bid": f"{date}_xizb.json"}[xi_mode]
+    if only_joint:
+        objectives = {"joint": OBJECTIVES["joint"]}
+    stem = {"market": f"{date}", "vix": f"{date}_xiadj", "zero_bid": f"{date}_xizb"}[xi_mode]
+    out_path = OUT / f"{stem}{suffix}.json"
     if theta0 is None:
         theta0 = np.load(ROOT / "reports" / "uq" / f"chain_{date}.npz")["map"]
     start = NeuralVol(theta0, use_net=False)
@@ -131,8 +135,9 @@ def run(date: str, theta0=None, xi_mode: str = "market"):
         h_poly = train(poly, m, steps=steps, verbose=False, **cfg)
         net = NeuralVol(theta0, use_net=True)
         net.load_state_dict(copy.deepcopy(poly.state_dict()))       # nested: start at the trained polynomial
-        h_net = train(net, m, steps=steps, verbose=False, seed=1, **cfg)
-        rep[obj] = {"seconds": time.time() - t0}
+        h_net = train(net, m, steps=net_steps or steps, verbose=False, seed=1, lr=net_lr, net_lr_scale=net_lr_scale, **cfg)
+        rep[obj] = {"seconds": time.time() - t0, "net_steps": net_steps or steps, "net_lr": net_lr,
+                    "net_lr_scale": net_lr_scale}
         for name, mod, hist in (("poly", poly, h_poly), ("neural", net, h_net)):
             rep[obj][name] = {"train": scores(mod, m), "val_history": hist, "f": f_curve(mod),
                               "rho": float(mod.rho), "H": float(mod.H), "eps": float(mod.eps)}
@@ -151,6 +156,8 @@ def summarise():
     import matplotlib.pyplot as plt
 
     reps = {p.stem: json.loads(p.read_text()) for p in sorted(OUT.glob("20*.json")) if len(p.stem) == 10}
+    v2 = {p.stem[:10]: json.loads(p.read_text()) for p in sorted(OUT.glob("20*_v2.json")) if len(p.stem) == 13}
+    v2xi = {p.stem[:10]: json.loads(p.read_text()) for p in sorted(OUT.glob("20*_xiadj_v2.json"))}
     rows = {}
     for d, r in reps.items():
         g = lambda o, n, s="train": r[o][n][s]  # noqa: E731
@@ -164,6 +171,16 @@ def summarise():
             "test_quintic_start": {k: r["quintic_start"]["test"][k] for k in ("cost", "spx_rmse_volpts", "vix_rmse_volpts")},
             "joint_gain_pct": 100 * (1 - g("joint", "neural")["cost"] / g("joint", "poly")["cost"]) if "joint" in r else None,
         }
+        for key, src in (("v2", v2), ("v2_xiadj", v2xi)):   # retrained with the step sizes that work (--v2)
+            if d not in src:
+                continue
+            n2, p2 = src[d]["joint"]["neural"], src[d]["joint"]["poly"]
+            rows[d][key] = {"poly": {k: p2["train"][k] for k in ("cost", "spx_rmse_volpts", "vix_rmse_volpts")},
+                             "neural": {k: n2["train"][k] for k in ("cost", "spx_rmse_volpts", "vix_rmse_volpts")},
+                             "test_poly_cost": p2["test"]["cost"], "test_neural_cost": n2["test"]["cost"],
+                             "gain_pct": 100 * (1 - n2["train"]["cost"] / p2["train"]["cost"]),
+                             "net_steps": src[d]["joint"]["net_steps"], "net_lr": src[d]["joint"]["net_lr"],
+                             "net_lr_scale": src[d]["joint"]["net_lr_scale"]}
     (OUT / "summary.json").write_text(json.dumps(rows, indent=2))
     print(json.dumps(rows, indent=1))
 
@@ -209,6 +226,14 @@ if __name__ == "__main__":
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--xi", default="market", choices=["market", "vix", "zero_bid"],
                     help="forward variance curve: the pipeline's, rescaled to the VIX market, or with zero-bid SPX wings")
+    ap.add_argument("--v2", action="store_true",
+                    help="joint objective only; the network trained 800 steps with lr 1e-3 for the quintic and 1e-2 "
+                         "for the network (the step sizes that work in single_smile.py); writes <date>_v2.json")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
-    summarise() if a.summarise else run(a.date, xi_mode=a.xi)
+    if a.summarise:
+        summarise()
+    elif a.v2:
+        run(a.date, xi_mode=a.xi, only_joint=True, net_steps=800, net_lr=1e-3, net_lr_scale=10.0, suffix="_v2")
+    else:
+        run(a.date, xi_mode=a.xi)

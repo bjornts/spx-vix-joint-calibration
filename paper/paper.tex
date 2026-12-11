@@ -27,7 +27,7 @@
 \vspace{-1.5em}
 
 \begin{abstract}
-\noindent Options on the S\&P~500 (SPX) and options on the VIX are two prices of the same thing, the future volatility of the index, yet few models fit both. We test one that was designed to: the quintic Ornstein--Uhlenbeck model. Its SPX prices have no formula and must be simulated, which makes fitting slow, so we train a neural network to stand in for the simulator. A calibration becomes about 70 times faster, and that pays for everything else: fitting 381 trading days from 2019 to 2025, measuring what one day of quotes determines, and checking every reported number against the simulator itself. The model fits SPX to a median 1.2 volatility points but VIX options only to 9.4. To find out why, we place a neural network inside the model and train it through the simulation. The fit improves by at most 1.5\%, so the model's fixed polynomial is not the cause. Part of the cause lies outside the model altogether: on 94\% of the cases we examine, the two markets as quoted disagree about a quantity the model takes as an input.
+\noindent Options on the S\&P~500 (SPX) and options on the VIX are two prices of the same thing, the future volatility of the index, yet few models fit both. We test one that was designed to: the quintic Ornstein--Uhlenbeck model. Its SPX prices have no formula and must be simulated, which makes fitting slow, so we train a neural network to stand in for the simulator. A calibration becomes about 70 times faster, and that pays for everything else: fitting 381 trading days from 2019 to 2025, measuring what one day of quotes determines, and checking every reported number against the simulator itself. The model fits SPX to a median 1.2 volatility points but VIX options only to 9.4. To find out why, we place a neural network inside the model and train it through the simulation. It fits the quotes it is trained on up to 30\% better, but predicts unseen maturities better on some dates and worse on others, and VIX still misses: the model's fixed polynomial is a small part of the cause. Part of the cause lies outside the model altogether: the quantity the model takes as an input, priced from SPX options at mid, sits below the same quantity priced from VIX options in 94\% of the cases we examine. The bias is one-sided, though mostly within the SPX bid--ask.
 \end{abstract}
 
 %=====================================================================
@@ -74,7 +74,7 @@ J(\theta)=\tfrac12\Big[\sum_i\Big(\tfrac{\sigma^{\mathrm{SPX}}_i(\theta)-\sigma^
 +\sum_m\Big(\tfrac{F_m(\theta)-F^{\mathrm{mkt}}_m}{0.05}\Big)^2\Big],
 \label{eq:obj}
 \end{equation}
-where $\sigma$ denotes an implied volatility and $h$ is half the bid--ask spread, so a term below one means the model is \emph{inside the market}. Each day contributes about 125 SPX quotes at five maturities between two weeks and six months, about 100 VIX quotes at three monthly expiries, and three VIX futures.
+where $\sigma$ denotes an implied volatility and $h$ is half the bid--ask spread, so a term below one means the model is \emph{inside the market}. Each day contributes about 125 SPX quotes at five maturities between two weeks and six months (the longest at most 182 days, the end of the surrogate's grid), about 100 VIX quotes at three monthly expiries, and three VIX futures.
 
 %=====================================================================
 \section{What data, and can it be trusted?}
@@ -136,7 +136,7 @@ DeepONet & 301k & 0.87 & 0.81 & 0.33 ms\\\bottomrule
 \subsection{The network searches, the simulator grades}
 With the surrogate supplying the SPX terms and the exact integrals supplying the VIX terms, one evaluation of $J$ costs 2.8 milliseconds instead of 460. A search from 32 starting points takes about half a minute. We then re-price the winner once with the simulator, and that single evaluation is all it takes to remove the surrogate from every number we report. Searching is expensive and checking is cheap, and the surrogate is used only for the first.
 
-The check is passed. On 4 June 2025 the surrogate search and a direct Monte Carlo search land on the same fit (SPX error 2.14 against 2.13, VIX 10.1 against 9.5), with the surrogate spending 38 seconds on 32 starting points and Monte Carlo 4.5 minutes on three. Across all 381 dates, the surrogate and the simulator agree at the calibrated point to a median 0.32 volatility points.
+The check is passed. On 4 June 2025 the surrogate search and a direct Monte Carlo search land on the same fit (SPX error 2.14 against 2.13, VIX 10.1 against 9.5), with the surrogate spending 31 seconds on 32 starting points and Monte Carlo 4.5 minutes on three. Across all 381 dates, the surrogate and the simulator agree at the calibrated point to a median 0.32 volatility points.
 
 %=====================================================================
 \section{Does the model fit the markets?}
@@ -145,15 +145,15 @@ Figure~\ref{fig:fit} shows what a fit looks like on one of the better days. The 
 
 \begin{figure}[H]\centering
 \includegraphics[width=\linewidth]{figs/fit_surrogate_2023-03-15.png}
-\caption{15 March 2023. Market quotes with bid--ask (blue) and the calibrated model re-priced by simulation (orange). Top: SPX smiles at 16 to 184 days. Bottom: VIX smiles at 35 to 98 days; dotted lines mark the market and model VIX futures.}\label{fig:fit}
+\caption{15 March 2023. Market quotes with bid--ask (blue) and the calibrated model re-priced by simulation (orange). Top: SPX smiles at 16 to 169 days. Bottom: VIX smiles at 35 to 98 days; dotted lines mark the market and model VIX futures.}\label{fig:fit}
 \end{figure}
 
 One day is an example. Figure~\ref{fig:ts} is the evidence: all 381 dates, each calibrated independently from 32 starting points and re-priced by simulation.
 \begin{itemize}
-\item \emph{SPX fits moderately well.} The median error is 1.17 volatility points, and 38\% of dates are below one point.
+\item \emph{SPX fits moderately well.} The median error is 1.16 volatility points, and 39\% of dates are below one point.
 \item \emph{VIX options do not fit.} The median error is 9.4 points. A median 12\% of VIX quotes land inside the bid--ask, and on no date do a majority.
-\item \emph{VIX futures come out low.} The median absolute error is 0.42 points, and the errors are mostly negative.
-\item \emph{One parameter will not sit still.} The correlation $\rho$ moves by a median 0.04 from week to week. The roughness parameter $H$ jumps between the two ends of its allowed range (bottom panel), and on 52\% of dates at least one parameter rests on a bound.
+\item \emph{VIX futures come out low.} The median absolute error is 0.43 points, and the errors are mostly negative.
+\item \emph{One parameter will not sit still.} The correlation $\rho$ moves by a median 0.04 from week to week. The roughness parameter $H$ jumps between the two ends of its allowed range (bottom panel), and on 56\% of dates at least one parameter rests on a bound.
 \end{itemize}
 
 \begin{figure}[t]\centering
@@ -180,15 +180,15 @@ We sample \eqref{eq:post} with an ensemble sampler that needs no gradients \cite
 & \multicolumn{3}{c}{Parameters} & \multicolumn{2}{c}{SPX band} & Coverage\\\cmidrule(lr){2-4}\cmidrule(lr){5-6}
 Date & $\rho$ & $\varepsilon$ & $H$ & parameters only & predictive & 50 / 90\\\midrule
 2025-06-04 & $[-0.91,-0.76]$ & $[\frac1{71},\frac1{17}]$ & $[-0.44,0.26]$ & 1.75 & 4.4 & 52 / 88\%\\
-2020-03-12 & $[-0.66,-0.52]$ & $[\frac1{32},\frac1{9}]$ & $[-0.20,0.31]$ & 1.26 & 16.8 & 34 / 81\%\\
-2023-03-15 & $[-0.80,-0.76]$ & $[\frac1{30},\frac1{14}]$ & $[-0.27,0.12]$ & 0.27 & 1.6 & 43 / 87\%\\
+2020-03-12 & $[-0.65,-0.51]$ & $[\frac1{28},\frac1{9}]$ & $[-0.18,0.29]$ & 1.07 & 16.1 & 30 / 85\%\\
+2023-03-15 & $[-0.82,-0.78]$ & $[\frac1{23},\frac1{12}]$ & $[-0.37,0.03]$ & 0.25 & 1.6 & 52 / 82\%\\
 2024-08-07 & $[-0.83,-0.79]$ & $[\frac1{62},\frac1{28}]$ & $[0.09,0.31]$ & 0.28 & 1.7 & 46 / 77\%\\\bottomrule
 \end{tabular}
 \end{table}
 
 Table~\ref{tab:uq} answers the first question. The quotes pin down the correlation $\rho$, to about $\pm0.02$ on calm days, and the time scale $\varepsilon$ to within a factor of two to four. They barely constrain $H$, whose interval on 4 June 2025 covers three quarters of its allowed range, and they do not constrain the shape parameters $\alpha_3$ and $\alpha_5$ at all. The jumps of $H$ in Figure~\ref{fig:ts} are therefore not the market changing its mind from week to week. They are a fitting routine choosing arbitrarily along a ridge of nearly equal fits.
 
-Two checks say the posteriors can be believed. First, the surrogate carries the uncertainty correctly and not only the best fit: re-pricing posterior draws with the simulator gives the same spread on SPX quotes, to within 7\% on each of the four dates. Second, the predictive bands are close to honest. We held out each SPX maturity in turn, refitted without it, and counted how many of the 450 held-out quotes fell inside the bands: 44\% and 83\%, against nominal levels of 50\% and 90\%. The bands are slightly too narrow, because errors on neighbouring strikes are correlated and the likelihood treats them as independent. A standard correction for that correlation overshoots, to 99\% and 100\%, so the two versions bracket the truth.
+Two checks say the posteriors can be believed. First, the surrogate carries the uncertainty correctly and not only the best fit: re-pricing posterior draws with the simulator gives nearly the same spread on SPX quotes: within 6\% on three of the four dates, and 20\% too narrow on 15 March 2023, where the spread itself is only 0.3 volatility points. Second, the predictive bands are close to honest. We held out each SPX maturity in turn, refitted without it, and counted how many of the 500 held-out quotes fell inside the bands: 45\% and 83\%, against nominal levels of 50\% and 90\%. The bands are slightly too narrow, because errors on neighbouring strikes are correlated and the likelihood treats them as independent. A standard correction for that correlation overshoots, to 97\% and 100\%, so the two versions bracket the truth.
 
 The last piece of evidence is the most consequential. The band that reflects parameter uncertainty alone contains only 29\% of held-out quotes at the 90\% level. Most of what the model gets wrong out of sample comes from the model being wrong, not from the parameters being uncertain. That sends us to the second question.
 
@@ -208,20 +208,22 @@ where $s$ is the long-run standard deviation of $X$ and $\mathcal N_\phi$ is a s
 Three obstacles had to be removed to make that possible. Storing a network evaluation for every path at each of 728 time steps would exhaust memory; but $f$ is a function of one number, so we tabulate it once per training step and interpolate along the paths. Implied volatility has no formula and cannot be differentiated directly; we solve for it outside the computation and take one Newton step inside, which gives exact values and exact gradients. And $\VIX_T^2$ is no longer a polynomial, so its inner average is computed by Gauss--Hermite quadrature. With the network switched off, the new pricer reproduces the old one: VIX prices to two parts in a million, and SPX volatilities within Monte Carlo error.
 
 \begin{table}[h]\centering\small
-\caption{The objective $J$ on four dates, always re-priced with 200{,}000 paths. ``Consistent $\xi_0$'' is the input curve rescaled to agree with the VIX market (Section~7.3).}\label{tab:nvol}
-\begin{tabular}{lccccc}\toprule
-& surrogate & \multicolumn{2}{c}{market $\xi_0$} & \multicolumn{2}{c}{consistent $\xi_0$}\\\cmidrule(lr){3-4}\cmidrule(lr){5-6}
-Date & search & polynomial & with network & polynomial & with network\\\midrule
-2025-06-04 (calm) & 7{,}714 & 7{,}165 & 7{,}098 & 7{,}442 & 7{,}391\\
-2020-03-12 (crash) & 8{,}079 & 7{,}461 & 7{,}461 & 3{,}369 & 3{,}174\\
-2023-03-15 (bank stress) & 1{,}845 & 1{,}596 & 1{,}572 & 1{,}189 & 1{,}175\\
-2024-08-07 (after a spike) & 2{,}128 & 1{,}034 & 1{,}032 & 1{,}048 & 1{,}047\\\bottomrule
+\caption{The objective $J$ on four dates, always re-priced with 200{,}000 paths. ``Held out'' is the change the network makes to $J$ on two SPX maturities and one VIX expiry that were never in the objective. ``Consistent $\xi_0$'' is the input curve rescaled to agree with the VIX market (Section~7.3).}\label{tab:nvol}
+\begin{tabular}{lcccccc}\toprule
+& surrogate & \multicolumn{3}{c}{market $\xi_0$} & \multicolumn{2}{c}{consistent $\xi_0$}\\\cmidrule(lr){3-5}\cmidrule(lr){6-7}
+Date & search & polynomial & with network & held out & polynomial & with network\\\midrule
+2025-06-04 (calm) & 7{,}714 & 7{,}165 & 6{,}905 & $-4\%$ & 7{,}442 & 6{,}658\\
+2020-03-12 (crash) & 7{,}779 & 7{,}211 & 7{,}211 & $0\%$ & 3{,}210 & 2{,}963\\
+2023-03-15 (bank stress) & 1{,}851 & 1{,}581 & 1{,}189 & $+13\%$ & 1{,}195 & 845\\
+2024-08-07 (after a spike) & 2{,}128 & 1{,}034 & 878 & $+7\%$ & 1{,}048 & 982\\\bottomrule
 \end{tabular}
 \end{table}
 
-The first suspect is cleared. In Table~\ref{tab:nvol} the network lowers the objective by 0.9\%, 0.0\%, 1.5\% and 0.1\%. On maturities that were never in the objective it does no better than the polynomial. The network is not idle for want of capacity, since fitted to a single VIX expiry it cuts the objective by 15 to 22\%. In the joint problem it simply has nothing to gain.
+The first suspect is only partly cleared, and reaching that verdict taught us something about training. Our first runs lowered the objective by at most 1.5\%, but they were stuck rather than converged: at the step size we used, the first updates threw the quintic out of its basin, the objective settled above its starting value, and keeping the best checkpoint returned the start. With small steps for the model's parameters ($10^{-3}$), ten times larger ones for the network, and 800 steps, the network lowers the objective by 4\%, 0\%, 25\% and 15\% (Table~\ref{tab:nvol}). That is not clearly a better model. On maturities that were never in the objective it is 4\% better on one date, unchanged on another and 7 to 13\% worse on the other two. With the consistent input of Section~7.3 it lowers the objective by 6 to 29\%, and its held-out change ranges from 41\% better on 4 June 2025 to 30\% worse on 15 March 2023. The freedom buys a closer fit to the quotes it is shown, and only sometimes a better prediction. Its best joint fit still leaves VIX options 5 to 15 volatility points off.
 
-The gradients earn their keep in another way. Used only to polish the polynomial's parameters, they improve on the surrogate search by 7 to 13\% on three dates and halve the objective on the fourth. The surrogate finds the right region; the simulator's gradients find its bottom.
+The network is not short of capacity. To show this we need a problem where the quintic demonstrably fails, so we fit one VIX smile at a time: VIX prices are exact quadrature, so the objective is free of Monte Carlo noise, and a deterministic 32-start search makes ``the best quintic'' mean the best. With a consistent input (Section~7.3), the best quintic already fits the nearest VIX expiry inside the bid--ask on three dates (96 to 100\% of quotes), leaving nothing to learn. On 4 June 2025 it does not: the 14-day smile climbs from 61\% to 210\% implied volatility, and the quintic leaves 90\% of its quotes outside the bid--ask, with an objective of 814. The network bends $f$ and lowers that to 69, the error from 17.7 to 4.5 volatility points. Training is fragile here too: of eight random initialisations of the network, five reach about 70, one stops at 439 and two never leave the start.
+
+The gradients earn their keep in another way. Used only to polish the polynomial's parameters, they improve on the surrogate search by 7 to 15\% on three dates and halve the objective on the fourth. The surrogate finds the right region; the simulator's gradients find its bottom.
 
 \subsection{A floor that no model can cross}
 The decisive clue comes from asking less of the model. Drop SPX from the objective and fit VIX alone: the futures still come out too low, on 10 of 12 expiries, by 0.2 to 2.9 points. No rule $f$ can repair that, because of equation~\eqref{eq:vix}. The input $\xi_0$ fixes $\E[\VIX_T^2]$ whatever the dynamics. The future $\E[\VIX_T]$ must sit below the root of that second moment, by a distance that the spread of the VIX smile dictates. If the second moment handed to the model is too small, it cannot place both the future and the smile.
@@ -233,7 +235,7 @@ Whether it is too small can be checked without any model, because VIX options pr
 \end{equation}
 with $P$ and $C$ the VIX put and call prices. Equations \eqref{eq:vix} and \eqref{eq:cm} are two model-free prices of one quantity, so the two markets ought to agree. We compared them on the four nearest VIX expiries of all 381 dates.
 \begin{itemize}
-\item On 94\% of the 1{,}524 cases, the SPX figure lies below the VIX figure even when VIX options are valued at their bid.
+\item On 94\% of the 1{,}524 cases, the SPX figure at mid lies below the VIX figure even when VIX options are valued at their bid. Section~7.4 shows this is a one-sided bias rather than a clean contradiction: the SPX figure carries a wide bid--ask band of its own.
 \item The median gap in $\sqrt{\E[\VIX_T^2]}$ grows with maturity, from 0.44 volatility points at one month to 1.17 at four.
 \item Across dates, the model's VIX futures error follows this gap with a correlation of 0.91 (Figure~\ref{fig:ts}, third panel).
 \end{itemize}
@@ -242,23 +244,23 @@ The low futures of Section~5 are not a failure to find the right parameters. The
 \subsection{Removing the floor}
 If that reading is right, correcting the input should repair the VIX fit. We rescale $\xi_0$ so that \eqref{eq:vix} agrees with \eqref{eq:cm}, which shifts the SPX volatility level by 0.2 to 1.1 points at two to six months, and fit again.
 
-Fitted alone, VIX now works on three of the four dates. On 15 March 2023 its part of the objective falls from 352 to 15, with 94\% of VIX quotes inside the bid--ask and the futures matched to two cents. It falls from 171 to 58 on 7 August 2024, and from 4{,}158 to 758 on 12 March 2020. On 4 June 2025 it does not move, and we do not know why.
+Fitted alone, VIX now works on three of the four dates. On 15 March 2023 its part of the objective falls from 352 to 15, with 94\% of VIX quotes inside the bid--ask and the futures matched to two cents. It falls from 171 to 58 on 7 August 2024, and from 4{,}158 to 758 on 12 March 2020. On 4 June 2025 it barely moves, and the reason is a single expiry: fitted one at a time, the two later VIX expiries fit inside the bid--ask (97\% and 100\% of quotes), but the 14-day smile of Section~7.1 does not, and no quintic fits it.
 
-The joint fit is another matter. It improves by 55\% and 25\% on two dates and not at all on the other two (Table~\ref{tab:nvol}). Each market can now be fitted well on its own: outside the crash, SPX alone reaches 0.6 volatility points, and VIX alone fits once its input is consistent. But the two fits want different values of $H$ and $\varepsilon$, and neither a free $f$ nor a corrected input reconciles them. That is the puzzle of Section~1, isolated. In this model, volatility is a function of the factor $X$ alone. The neural model that is reported to fit both markets within the bid--ask \cite{gm22} lets volatility depend on the index as well, and that dependence, not a more flexible function of $X$, appears to be what is missing here.
+The joint fit is another matter. It improves by 55\% and 24\% on two dates and not at all on the other two (Table~\ref{tab:nvol}). Each market can now be fitted well on its own: outside the crash, SPX alone reaches 0.6 volatility points, and VIX alone fits once its input is consistent. But the two fits want different values of $H$ and $\varepsilon$, and neither a free $f$ nor a corrected input reconciles them. That is the puzzle of Section~1, isolated. In this model, volatility is a function of the factor $X$ alone. The neural model that is reported to fit both markets within the bid--ask \cite{gm22} lets volatility depend on the index as well, and that dependence, not a more flexible function of $X$, appears to be what is missing here.
 
 \subsection{Is the gap real?}
-A discrepancy as one-sided as 94\% invites suspicion of our own data work, so we rebuilt the SPX side from raw quotes in several ways on all 1{,}524 cases. It is not a numerical artefact. Replacing Cboe's discrete sum over strikes by a fine integral, and extrapolating beyond the last quoted strike, moves the median gap by 0.02 to 0.05 points. The VIX side is not inflated either: applied to the model's own VIX prices, where the truth is known, \eqref{eq:cm} comes out 0.05 points low on average and never high. Nor do the options we discard explain it. Valuing SPX options that show no bid at half their ask shifts the median, but by an amount uncorrelated with the gap, and it makes the overall discrepancy larger.
+A discrepancy as one-sided as 94\% invites suspicion of our own data work, so we rebuilt the SPX side from raw quotes in several ways on all 1{,}524 cases. It is not a numerical artefact. Replacing Cboe's discrete sum over strikes by a fine integral, and extrapolating beyond the last quoted strike, moves the median gap by 0.02 to 0.05 points. The VIX side is not inflated either: applied to the model's own VIX prices, where the truth is known, \eqref{eq:cm} comes out 0.05 points low on average and never high. The options we discard are the one choice that matters. Like Cboe, we drop SPX options that show no bid. Valuing them at half their ask instead moves the median gap from $-0.44$ to $-0.05$ points at one month and from $-1.17$ to $-0.99$ at four. That adjustment is uncorrelated with the gap across dates ($-0.03$) and raises its root-mean-square from 1.9 to 2.4 points, so it reads as tick-size noise rather than an explanation, but at one month it is as large as the gap itself.
 
-What we can say is that the gap is not an arbitrage. The SPX figure is a difference of two option strips, so its own bid--ask band is wide, 0.8 points at one month and 3.3 at four, and the VIX figure lies inside that band in half to three quarters of cases, always towards the top. Its cause is open. Two candidates lie outside our data: we infer VIX futures from option prices and have not compared them with exchange settlements, and VIX derivatives settle to an opening auction, not to the closing quotes we observe.
+What we can say is that the gap is a bias, not an arbitrage. The SPX figure is a difference of two option strips, so its own bid--ask band is wide, 0.8 points at one month and 3.3 at four, and the VIX figure lies inside that band in half to three quarters of cases, always towards the top. Its cause is open. Two candidates lie outside our data: we infer VIX futures from option prices and have not compared them with exchange settlements, and VIX derivatives settle to an opening auction, not to the closing quotes we observe.
 
 %=====================================================================
 \section{What did we learn?}
 %=====================================================================
 Our methods did what they were built to do. A surrogate network trained in about a minute replaced a simulator inside a calibration and made it 70 times faster, while staying within a third of a volatility point of the simulator where it mattered. That speed turned a four-date demonstration into a six-year study, and made Bayesian posteriors a two-minute computation instead of an overnight one. A differentiable version of the same simulator let us put a second network inside the published model, and incidentally gave better fits than the surrogate alone. At every stage the traditional method, Monte Carlo, served as the judge.
 
-What those methods revealed about the published model is less flattering, and more specific than ``it does not fit''. The quintic model reproduces the shapes of both markets and the levels of only one. Two of its six parameters are determined by a day's quotes and the rest are not. Its polynomial is not to blame: a network in its place changes nothing. Part of its VIX error is not the model's at all, but comes from an input on which the two markets disagree. And once that is corrected, what remains is the original puzzle in a clean form, a tension between two markets that a volatility depending on a single factor does not resolve.
+What those methods revealed about the published model is less flattering, and more specific than ``it does not fit''. The quintic model reproduces the shapes of both markets and the levels of only one. Two of its six parameters are determined by a day's quotes and the rest are not. Its polynomial is a small part of the story: a network beside it fits the quotes it is shown up to 30\% better, and can fit a smile the polynomial cannot, but predicts maturities it has not seen better on some dates and worse on others. Part of its VIX error is not the model's at all, but comes from an input on which the two markets disagree. And once that is corrected, what remains is the original puzzle in a clean form, a tension between two markets that a volatility depending on a single factor does not resolve.
 
-Three limits qualify these conclusions. We fit maturities from two weeks to six months with one set of parameters, a wider range than the three months the model's authors describe \cite{aj25}, so ours may be a harder test than theirs. The network experiments ran for 400 optimiser steps on four dates, and although the network demonstrably uses its freedom when it helps, we have not shown those runs fully converged. And the gap between the markets is measured but not explained.
+Three limits qualify these conclusions. We fit maturities from two weeks to six months with one set of parameters, a wider range than the three months the model's authors describe \cite{aj25}, so ours may be a harder test than theirs. Training a network through a noisy simulator proved delicate: our first step sizes left it stuck at its start, and with better ones the outcome still depends on its random initialisation. Our joint runs are 400 steps for the polynomial and 800 for the network on four dates, and we have not shown they converged. And the gap between the markets is measured but not explained.
 
 The next steps follow directly. Settle the gap with exchange data. Let the volatility depend on the index path as well as the factor, which the differentiable simulator can accommodate at the cost of simulating the index itself. And train the surrogate on gradients as well as values, now that the simulator supplies them, so that the fast search lands on the optimum and not merely near it.
 

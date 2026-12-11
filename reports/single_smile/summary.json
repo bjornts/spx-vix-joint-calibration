@@ -1,0 +1,42 @@
+[
+  {
+    "date": "2020-03-12",
+    "days": 34,
+    "quintic_cost": 2.4,
+    "quintic_in_bidask_pct": 100.0,
+    "quintic_rmse_volpts": 0.8,
+    "network_cost": 2.4,
+    "network_in_bidask_pct": 100.0,
+    "network_rmse_volpts": 0.8
+  },
+  {
+    "date": "2023-03-15",
+    "days": 35,
+    "quintic_cost": 1.0,
+    "quintic_in_bidask_pct": 96.4,
+    "quintic_rmse_volpts": 0.5,
+    "network_cost": 1.0,
+    "network_in_bidask_pct": 96.4,
+    "network_rmse_volpts": 0.5
+  },
+  {
+    "date": "2024-08-07",
+    "days": 14,
+    "quintic_cost": 2.6,
+    "quintic_in_bidask_pct": 96.3,
+    "quintic_rmse_volpts": 2.1,
+    "network_cost": 2.6,
+    "network_in_bidask_pct": 96.3,
+    "network_rmse_volpts": 2.1
+  },
+  {
+    "date": "2025-06-04",
+    "days": 14,
+    "quintic_cost": 814.4,
+    "quintic_in_bidask_pct": 10.5,
+    "quintic_rmse_volpts": 17.7,
+    "network_cost": 69.0,
+    "network_in_bidask_pct": 34.2,
+    "network_rmse_volpts": 4.5
+  }
+]

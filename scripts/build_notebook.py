@@ -1,12 +1,11 @@
-"""Build notebook/spxvix_showcase.ipynb: the project's code as one notebook, for submission.
+"""Build notebook/spxvix_showcase.ipynb: the project told as one readable notebook, for submission.
 
     uv run --with nbformat --with nbconvert --with ipykernel python scripts/build_notebook.py
     cd notebook && uv run --with nbconvert --with ipykernel jupyter nbconvert --to notebook --execute --inplace spxvix_showcase.ipynb
 
-The notebook walks through the pipeline in the order of the report. Cells marked "live" run the
-real code in seconds. Steps that take minutes to hours (training data, all 381 dates, MCMC,
-training the network inside the model) load the results saved by the scripts named beside them.
-The last section prints the full source of the core modules, so the notebook is complete on its own.
+The notebook follows the project's argument. Cells marked "live" run the real code in seconds; steps that
+take minutes to hours load the results saved by the scripts named beside them. Plotting and table code
+lives in notebook/nb_helpers.py so the cells stay short; the computations live in src/spxvix.
 """
 
 from __future__ import annotations
@@ -16,6 +15,7 @@ from pathlib import Path
 import nbformat as nbf
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO = "https://github.com/bjornts/spx-vix-joint-calibration"
 cells = []
 
 
@@ -27,378 +27,444 @@ def code(text: str):
     cells.append(nbf.v4.new_code_cell(text.strip("\n")))
 
 
-md(r"""
-# One Model, Two Markets: code walkthrough
+def src(path: str) -> str:
+    return f"[`{path}`]({REPO}/blob/main/{path})"
 
-**CEE 292 final project.** This notebook is the project's code in one file. It follows the report:
 
-1. the model and its Monte Carlo simulator;
-2. the neural surrogate that replaces the simulator inside a calibration;
-3. calibration, where the network searches and the simulator grades;
-4. six years of calibrations (381 dates);
-5. Bayesian uncertainty;
-6. a neural network inside the model, trained through the simulation;
-7. the model-free gap between the two markets.
+# ------------------------------------------------------------------ title
+md(rf"""
+# One Model, Two Markets
 
-**How to read it.** Cells marked *live* run the real code and take seconds. Steps that take minutes
-to hours load results saved by the script named in the text. Section 8 prints the full source of the
-core modules. The option data are licensed (OptionMetrics via WRDS) and are not included; the live
-cells that touch market data were run on a machine that has them, and their outputs are stored here.
+**Can one volatility model price both S&P 500 options and VIX options? A study with a neural surrogate,
+a Bayesian posterior and a differentiable simulator.**
+
+**Sondre Rogde and Björn Thor Stefánsson** · CEE 292 Scientific Machine Learning, final project
+
+Code and full results: **[{REPO.removeprefix("https://")}]({REPO})**
+
+---
+
+### The project in five sentences
+
+1. We test a published model built to fit both markets, the *quintic Ornstein–Uhlenbeck* model, on 381 days of real quotes from 2019 to 2025.
+2. Its SPX prices must be simulated, which makes fitting slow, so we train a **neural surrogate** (operator learning) that stands in for the simulator and makes a calibration about 70 times faster. Every reported number is still re-checked by the simulator.
+3. The model fits SPX options to a median 1.2 volatility points but VIX options only to 9.4, and a **Bayesian posterior** shows that a day of quotes pins down only two of its six parameters.
+4. To ask whether the model's fixed polynomial is to blame, we put a **neural network inside the model** and train it through a differentiable simulator: it fits the quotes it is trained on up to 30% better, but its predictions for maturities it never saw are better on some dates and worse on others.
+5. Part of the VIX error is not the model's at all: priced from SPX options, the quantity the model takes as an input sits below the same quantity priced from VIX options on 94% of the cases we checked.
+
+### How to read this notebook
+
+Cells marked **live** run the real code and take seconds. Steps that take minutes to hours (generating
+training data, calibrating 381 dates, MCMC, training through the simulator) load results saved by the
+script named in the text; every one is a single command in the repository's README. The option data are
+licensed (OptionMetrics via WRDS) and not included in the repository, so the outputs stored in this
+notebook are the record; the code runs anywhere the data are available.
 """)
 
 code(r"""
-import inspect, json, time, warnings
+import time, warnings
 import numpy as np, pandas as pd, torch
-import matplotlib.pyplot as plt
-from IPython.display import Code, display
+from IPython.display import display
 
-from spxvix.data.config import CLEAN, DATA, ROOT
-from spxvix.data.black import implied_vol
+from spxvix.data.config import CLEAN
 from spxvix.models import calibrate_mc as cm
 from spxvix.models.forward_variance import ForwardVariance
-from spxvix.models.quintic_ou import QuinticParams, VIX_WINDOW, price_spx, price_vix, simulate_paths
+from spxvix.models.quintic_ou import QuinticParams, price_spx, price_vix
+import nb_helpers as nb
 
 warnings.filterwarnings("ignore")
 torch.set_num_threads(4)
-B, O, INK = "#2a78d6", "#eb6834", "#14213d"
-plt.rcParams.update({"figure.dpi": 110, "axes.spines.top": False, "axes.spines.right": False, "font.size": 10})
-
-def show(obj):
-    "Print the source of a function or class."
-    display(Code(inspect.getsource(obj), language="python"))
+nb.style()
 """)
 
-# ---------------------------------------------------------------- 1
+# ------------------------------------------------------------------ 1. problem
 md(r"""
-## 1. The model and its simulator
+## 1. The problem
 
-The quintic Ornstein–Uhlenbeck model turns a hidden factor $X_t$ into volatility through a polynomial:
+**Two markets, one quantity.** An SPX option is a bet on where the S&P 500 will be at some date; its price
+reveals how volatile the market expects the index to be. The VIX is computed from a strip of SPX options:
+it is the market's expected variance of the index over the next 30 days. With $dS_t/S_t=\sigma_t\,dW_t$
+and $\Delta = 30$ days,
 
-$$\frac{dS_t}{S_t}=\sigma_t\big(\rho\,dW_t+\sqrt{1-\rho^2}\,dW_t^\perp\big),\qquad \sigma_t=g_0(t)\,p(X_t),\qquad p(x)=\alpha_0+x+\alpha_3x^3+\alpha_5x^5 .$$
+$$\mathrm{VIX}_T^2=\mathbb E_T\Big[\frac1\Delta\int_T^{T+\Delta}\sigma_t^2\,dt\Big]
+\quad\Longrightarrow\quad
+\mathbb E\big[\mathrm{VIX}_T^2\big]=\frac1\Delta\int_T^{T+\Delta}\xi_0(t)\,dt,$$
 
-$g_0$ rescales so that $\mathbb E[\sigma_t^2]=\xi_0(t)$, the forward variance curve read off SPX options.
-SPX options have no formula. Conditional on the path of $W$ the index is log-normal, so an option price
-is an average of Black–Scholes prices over simulated paths. The time stepping is the delicate part:
-`simulate_paths` steps $X$ exactly and uses a trapezoid rule with an Itô correction for the integrals.
-""")
-code("show(simulate_paths)")
+where $\xi_0(t)=\mathbb E[\sigma_t^2]$ is the *forward variance curve*, read off today's SPX options without
+any model. VIX futures and VIX options are bets on $\mathrm{VIX}_T$. So any model of the index also prices
+VIX derivatives, and that is where models fail: SPX options demand volatility that moves a lot when the
+index falls, while VIX options say future volatility is uncertain, but not *that* uncertain. Fitting both
+at once is the **joint SPX/VIX calibration puzzle**.
 
-md("**Live.** Price SPX smiles at three maturities with 100,000 paths, and time it.")
-code(r"""
-params = QuinticParams(rho=-0.7, H=-0.1, eps=1/52, alpha=(0.01, 1.0, 0.214, 0.227))
-xi0 = ForwardVariance.flat(0.04)                       # 20% volatility at every horizon
-taus, ks = np.array([14, 30, 91]) / 365, np.linspace(-0.25, 0.08, 23)
-t0 = time.time(); r = price_spx(params, xi0, taus, ks, n_paths=100_000, seed=0); secs = time.time() - t0
-fig, ax = plt.subplots(figsize=(6, 3.4))
-for i, T in enumerate(taus):
-    ax.plot(ks, 100 * r.iv[i], label=f"{T*365:.0f} days")
-ax.set_xlabel("log-strike"); ax.set_ylabel("implied volatility (%)"); ax.legend(frameon=False)
-print(f"{secs:.1f} s for 3 maturities x {len(ks)} strikes; largest Monte Carlo standard error {100*np.nanmax(r.iv_stderr):.2f} vol points")
-""")
+**The model we test** (Abi Jaber, Illand & Li, 2022) turns a hidden "stress" factor $X_t$, an
+Ornstein–Uhlenbeck process, into volatility through a polynomial:
 
-md(r"""
-**Live: the comparison with the standard scheme.** Error of each scheme against a fine reference
-(32 steps per day) on a 30-day smile near the money, 400,000 paths. The trapezoid scheme with the Itô
-correction is clearly more accurate than Euler at the same cost. Errors near the printed noise level
-cannot be resolved by this quick test; the report's table uses 600,000 paths and maturities to three months.
-""")
-code(r"""
-T, kk, N = np.array([30 / 365]), np.linspace(-0.12, 0.05, 10), 400_000
-ref = price_spx(params, xi0, T, kk, n_paths=N, seed=1, steps_per_year=32 * 365)
-rows = []
-for per_day in (1, 4):
-    for scheme in ("euler", "trapezoid"):
-        iv = price_spx(params, xi0, T, kk, n_paths=N, seed=2, steps_per_year=per_day * 365, scheme=scheme).iv[0]
-        rows.append({"steps per day": per_day, "scheme": scheme, "mean abs error (vol pts)": 100 * np.abs(iv - ref.iv[0]).mean(),
-                     "max abs error (vol pts)": 100 * np.abs(iv - ref.iv[0]).max()})
-print(f"Monte Carlo noise in each comparison: about {100 * np.sqrt(2) * ref.iv_stderr.mean():.2f} vol points")
-pd.DataFrame(rows).round(3)
+$$\frac{dS_t}{S_t}=\sigma_t\big(\rho\,dW_t+\sqrt{1-\rho^2}\,dW_t^\perp\big),\qquad
+\sigma_t=g_0(t)\,p(X_t),\qquad p(x)=\alpha_0+x+\alpha_3x^3+\alpha_5x^5 .$$
+
+$g_0$ rescales so that $\mathbb E[\sigma_t^2]=\xi_0(t)$: the volatility *level* is an input from SPX options,
+not a parameter. Six parameters remain, $\theta=(\rho,H,\varepsilon,\alpha_0,\alpha_3,\alpha_5)$.
+
+**Calibration is an inverse problem.** For one day of quotes we look for the $\theta$ that minimises
+
+$$J(\theta)=\tfrac12\Big[\sum_i\Big(\tfrac{\sigma^{\rm SPX}_i(\theta)-\sigma^{\rm mkt}_i}{h_i}\Big)^2
++\sum_j\Big(\tfrac{\sigma^{\rm VIX}_j(\theta)-\sigma^{\rm mkt}_j}{h_j}\Big)^2
++\sum_m\Big(\tfrac{F_m(\theta)-F^{\rm mkt}_m}{0.05}\Big)^2\Big],$$
+
+with $\sigma$ implied volatilities, $h$ half the bid–ask spread (so a term below one means "inside the
+market") and $F$ the VIX futures. A day has about 125 SPX quotes at five maturities (two weeks to six
+months), about 100 VIX quotes at three expiries, and three futures.
 """)
 
-md(r"""
-**VIX needs no simulation.** $\mathrm{VIX}_T^2$ is a polynomial in $X_T$, so futures and options are
-one-dimensional integrals. *Live:* a VIX smile, and a check that the model reproduces
-$\mathbb E[\mathrm{VIX}_T^2]=\frac1\Delta\int_T^{T+\Delta}\xi_0$ exactly, which matters in Section 7.
+# ------------------------------------------------------------------ 2. simulator
+md(rf"""
+## 2. The simulator, and why it is slow
+
+VIX prices have exact formulas in this model: $\mathrm{{VIX}}_T^2$ is a polynomial in $X_T$, so futures
+and options are one-dimensional integrals. SPX prices do not. Given the path of $W$ the index is
+log-normal, so an option price is an average of Black–Scholes prices over simulated paths. The delicate
+part is the time stepping, because $\sigma$ is a fifth power of a fast process. Code: {src("src/spxvix/models/quintic_ou.py")}.
+
+**Live.** SPX smiles at three maturities from 100,000 simulated paths.
 """)
 code(r"""
-Tv, K = 30 / 365, np.linspace(14, 45, 32)
-v = price_vix(params, xi0, Tv, K)
-second_moment = np.sqrt(v.future**2 + 2 * np.trapezoid(price_vix(params, xi0, Tv, np.linspace(0.5, 400, 8000)).price, np.linspace(0.5, 400, 8000)))
-fig, ax = plt.subplots(figsize=(6, 3.2)); ax.plot(K, 100 * v.iv, color=O); ax.axvline(v.future, color=INK, ls=":", lw=1)
-ax.set_xlabel("VIX strike (dotted: VIX future)"); ax.set_ylabel("implied volatility (%)")
-print(f"VIX future {v.future:.3f};  sqrt E[VIX^2] from the model's own option prices {second_moment:.3f};  from xi_0 {100*np.sqrt(0.04):.3f}")
-""")
-
-# ---------------------------------------------------------------- 2
-md(r"""
-## 2. The neural surrogate
-
-The simulator is a map from settings to a volatility surface. We learn it once:
-
-$$\mathcal G:\ (\theta,\ \xi_0)\ \longmapsto\ \sigma_{BS}(\tau,z),\qquad z=k\Big/\sqrt{\textstyle\int_0^\tau\xi_0},$$
-
-with $\theta=(\rho,H,\log\varepsilon,\log\alpha_0,\log\alpha_3,\log\alpha_5)$, $\xi_0$ on ten knots, and the output on
-10 maturities × 17 standardised strikes. Two architectures are trained on the same 30,000 simulated
-surfaces (`python -m spxvix.surrogate.data`, then `python -m spxvix.surrogate.train`): a plain network
-that outputs the whole grid, and a DeepONet with a branch for $(\theta,\xi_0)$ and a trunk for $(\tau,z)$.
-""")
-code(r"""
-from spxvix.surrogate import grid as G
-from spxvix.surrogate.nets import DeepONet, GridMLP
-from spxvix.surrogate import train as T_
-show(GridMLP); show(DeepONet)
+params = QuinticParams(rho=-0.7, H=-0.1, eps=1/52, alpha=(0.01, 1.0, 0.214, 0.227))   # the published parameters
+xi0 = ForwardVariance.flat(0.04)                                                       # 20% volatility at every horizon
+ks = np.linspace(-0.25, 0.08, 23)
+t0 = time.time(); res = price_spx(params, xi0, np.array([14, 30, 91]) / 365, ks, n_paths=100_000); secs = time.time() - t0
+nb.plot_spx_smiles(ks, res)
+print(f"{secs:.1f} s for one surface; Monte Carlo error at most {100 * np.nanmax(res.iv_stderr):.2f} vol points")
 """)
 md(r"""
-Each label comes from Monte Carlo and has a known standard error $s$. The loss is the Gaussian
-log-likelihood, so a precise label counts for more than a noisy one, and unreliable labels are masked.
+**Live: the time-stepping scheme.** The standard Euler scheme freezes $\sigma$ over each step. Ours uses a
+trapezoid rule with an Itô correction at the same cost. Error against a fine reference (32 steps per day)
+on a 30-day smile:
 """)
-code("show(T_.loss_fn)")
-
-md("**Live.** Load both trained networks and score them on the 2,048 held-out surfaces.")
 code(r"""
+table, noise = nb.scheme_comparison(params, xi0, price_spx)
+print(f"Monte Carlo noise in this comparison: about {noise:.2f} vol points")
+table
+""")
+md(r"""
+At four steps per day one evaluation of $J$ costs about half a second. A calibration needs thousands of
+evaluations, from many starting points, so a thorough fit of one day takes the better part of an hour,
+and a study of hundreds of days is out of reach. That is the job for the network.
+
+**Live.** A VIX smile needs no simulation at all.
+""")
+code(r"""
+K = np.linspace(14, 45, 32)
+v = price_vix(params, xi0, 30 / 365, K)
+nb.plot_vix_smile(K, v)
+""")
+
+# ------------------------------------------------------------------ 3. surrogate
+md(rf"""
+## 3. SciML tool 1: a neural surrogate for the simulator (operator learning)
+
+The simulator is a map from settings to a surface of implied volatilities. A network can learn that map
+once and then answer instantly:
+
+$$\mathcal G:\ (\theta,\ \xi_0)\ \longmapsto\ \sigma_{{BS}}(\tau,z),\qquad z=k\Big/\sqrt{{\textstyle\int_0^\tau\xi_0}}.$$
+
+Two choices make it work. The curve $\xi_0$ (on ten knots) is an *input*, so one network serves every date.
+And dividing the log-strike $k$ by the market's own volatility level puts every surface on the same range
+of $z$, so the network spends its capacity on the *shape* of the smile, not its level.
+
+The training set is 30,000 surfaces from the simulator, with $\theta$ uniform on the box the calibration
+searches and $\xi_0$ drawn from real market curves with random perturbations. Each label comes from
+Monte Carlo with a known standard error $s_n$, so the loss is a Gaussian likelihood that trusts precise
+labels more:
+
+$$\mathcal L(\phi)=\frac{{1}}{{\sum_n m_n}}\sum_n m_n\,\frac{{(\hat\sigma_n-\sigma_n)^2}}{{s_n^2+s_0^2}},$$
+
+with $m_n$ a mask for unreliable labels. We compare a plain network that outputs the whole
+10-maturity × 17-strike grid with a **DeepONet** whose trunk takes the query point $(\tau,z)$.
+Code: {src("src/spxvix/surrogate/nets.py")}, {src("src/spxvix/surrogate/train.py")}.
+
+**Live.** Both trained networks, scored on 2,048 surfaces they never saw.
+""")
+code(r"""
+from spxvix.surrogate import grid as G, train as T_
 te = T_.to_t(T_.load("test"), "cpu")
-nets, rows = {}, []
-for kind in ("grid_mlp", "deeponet"):
-    net = T_.load_model(kind); nets[kind] = net
-    m_ = T_.metrics(net, te)
-    with torch.no_grad():
-        t0 = time.perf_counter()
-        for _ in range(200): T_.predict_grid(net, te["theta"][:1], te["xi"][:1])
-        ms = (time.perf_counter() - t0) / 200 * 1e3
-    rows.append({"network": kind, "parameters": sum(p.numel() for p in net.parameters()), "RMSE": m_["rmse_volpts"],
-                 "label noise": m_["label_noise_volpts"], "excess over noise": m_["excess_rmse_volpts"],
-                 "within 2 s.e. (%)": m_["within_2se_pct"], "ms per surface": ms})
-pd.DataFrame(rows).round(3)
+nets = {kind: T_.load_model(kind) for kind in ("grid_mlp", "deeponet")}
+nb.surrogate_scores(T_, nets, te)
 """)
-code(r"""
-i = 7                                                   # one held-out surface: network against its Monte Carlo label
-with torch.no_grad():
-    pred = torch.exp(T_.predict_grid(nets["grid_mlp"], te["theta"][i:i+1], te["xi"][i:i+1]))[0].numpy()
-iv, se, ok = te["iv"][i].numpy(), te["se"][i].numpy(), te["mask"][i].numpy().astype(bool)
-fig, ax = plt.subplots(1, 3, figsize=(10, 3), sharey=True)
-for a, j in zip(ax, (1, 3, 6)):
-    a.errorbar(G.Z[ok[j]], 100 * iv[j][ok[j]], yerr=200 * se[j][ok[j]], fmt="o", ms=3, color=B, label="Monte Carlo label (2 s.e.)")
-    a.plot(G.Z, 100 * pred[j], color=O, label="surrogate"); a.set_title(f"{G.TAU_DAYS[j]} days", fontsize=10); a.set_xlabel("standardised strike z")
-ax[0].set_ylabel("implied volatility (%)"); ax[0].legend(frameon=False, fontsize=8);
-""")
-
-# ---------------------------------------------------------------- 3
 md(r"""
-## 3. Calibration: the network searches, the simulator grades
-
-Calibrating one day means minimising
-
-$$J(\theta)=\tfrac12\Big[\sum_i\Big(\tfrac{\sigma^{\rm SPX}_i(\theta)-\sigma^{\rm mkt}_i}{h_i}\Big)^2+\sum_j\Big(\tfrac{\sigma^{\rm VIX}_j(\theta)-\sigma^{\rm mkt}_j}{h_j}\Big)^2+\sum_m\Big(\tfrac{F_m(\theta)-F^{\rm mkt}_m}{0.05}\Big)^2\Big],$$
-
-with $h$ half the bid–ask spread. The surrogate supplies the SPX terms and the exact integrals supply
-the VIX terms. The winner is then re-priced once with the simulator, so no reported number depends on
-the surrogate.
+The labels themselves carry about 0.3 points of Monte Carlo noise, so the grid network's own error is
+about 0.7 points. It beats the DeepONet: the DeepONet's ability to answer at any $(\tau,z)$ earns nothing
+on a fixed grid. One held-out surface:
 """)
 code(r"""
-from spxvix.surrogate.calibrate import SurrogateObjective, calibrate
-show(SurrogateObjective.residuals); show(calibrate)
+nb.plot_surrogate_example(T_, G, nets["grid_mlp"], te)
 """)
-md("**Live.** Calibrate 15 March 2023 from 16 starting points, then re-price the winner with 100,000 paths.")
+
+# ------------------------------------------------------------------ 4. calibration
+md(rf"""
+## 4. Calibration: the network searches, the simulator grades
+
+With the surrogate supplying the SPX terms and the exact integrals the VIX terms, one evaluation of $J$
+takes about 3 milliseconds instead of 460. A search from many starting points takes seconds. The winner is
+then **re-priced once with the simulator**, so no number we report depends on the surrogate: searching
+is expensive and checking is cheap, and the network is used only for searching.
+Code: {src("src/spxvix/surrogate/calibrate.py")}.
+
+**Live.** Calibrate 15 March 2023 (a week into the US regional bank crisis) from 16 starting points,
+then re-price the winner with 100,000 simulated paths.
+""")
 code(r"""
-date = "2023-03-15"
-m = cm.load_market_day(CLEAN, date)
+from spxvix.surrogate.calibrate import calibrate
+m = cm.load_market_day(CLEAN, "2023-03-15")
 sols, obj, secs = calibrate(m, nets["grid_mlp"], n_starts=16)
 best = sols[0]
 t0 = time.time(); rep = cm.fit_report(best.x, m, n_paths=100_000); mc_secs = time.time() - t0
-print(f"surrogate search: {secs:.1f} s for 16 starts ({len(m.spx)} SPX quotes, {len(m.vix)} VIX quotes, {len(m.vix_fut)} futures)")
-print(f"Monte Carlo re-price: {mc_secs:.1f} s")
-print(f"SPX error {rep['spx_rmse_volpts']:.2f} vol pts ({rep['spx_inside_bidask_pct']:.0f}% of quotes inside bid-ask);  "
-      f"VIX error {rep['vix_rmse_volpts']:.2f} ({rep['vix_inside_bidask_pct']:.0f}%);  futures errors {rep['vix_future_err']}")
-print(f"surrogate against simulator at the optimum: {100*np.sqrt(np.nanmean((obj.spx_iv(best.x) - rep['spx_model_iv'])[obj.in_domain]**2)):.2f} vol pts")
-""")
-code(r"""
-spx, vix = m.spx.assign(model=rep["spx_model_iv"]), m.vix.assign(model=rep["vix_model_iv"])
-s = spx[spx.expiry_key == spx.groupby("expiry_key").tau.first().sort_values().index[1]].sort_values("k")
-v = vix[vix.expiry_key == m.vix_fut.expiry_key.iloc[0]].sort_values("strike")
-fig, ax = plt.subplots(1, 2, figsize=(9, 3.3))
-for a, g, x, ttl in ((ax[0], s, "k", f"SPX, {s.tau.iloc[0]*365:.0f} days"), (ax[1], v, "strike", f"VIX, {v.tau.iloc[0]*365:.0f} days")):
-    a.errorbar(g[x], 100 * g.iv_mid, yerr=100 * g.half_spread, fmt="o", ms=3, color=B, label="market"); a.plot(g[x], 100 * g.model, color=O, lw=2, label="model"); a.set_title(ttl, fontsize=10)
-ax[0].set_xlabel("log-strike"); ax[1].set_xlabel("VIX strike"); ax[0].set_ylabel("implied volatility (%)"); ax[0].legend(frameon=False);
-""")
-
-# ---------------------------------------------------------------- 4
-md(r"""
-## 4. Six years of calibrations
-
-`scripts/calibrate_all.py` repeats Section 3 on all 381 clean dates, each from 32 independent starting
-points, and re-prices every winner with Monte Carlo. It takes about 80 minutes on a laptop; here we
-load its output.
-""")
-code(r"""
-df = pd.read_csv(ROOT / "reports" / "all_dates" / "summary.csv", parse_dates=["date"])
-q = lambda s: s.quantile([0.1, 0.5, 0.9]).round(2).tolist()
-print(f"{len(df)} dates, {df.date.min().date()} to {df.date.max().date()}")
-pd.DataFrame({"10th pct / median / 90th pct": {
-    "SPX error (vol pts)": q(df.spx_rmse), "VIX error (vol pts)": q(df.vix_rmse),
-    "SPX quotes inside bid-ask (%)": q(df.spx_in_ba), "VIX quotes inside bid-ask (%)": q(df.vix_in_ba),
-    "VIX futures, mean error (points)": q(df.fut_mean_err), "surrogate vs simulator at optimum (vol pts)": q(df.surrogate_vs_mc)}})
-""")
-code(r"""
-from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
-fig, ax = plt.subplots(3, 1, figsize=(9, 7), sharex=True)
-ax[0].semilogy(df.date, df.vix_rmse, ".", ms=3, color=O, label="VIX options"); ax[0].semilogy(df.date, df.spx_rmse, ".", ms=3, color=B, label="SPX options")
-ax[0].yaxis.set_major_locator(FixedLocator([0.3, 1, 3, 10, 30])); ax[0].yaxis.set_minor_locator(NullLocator()); ax[0].yaxis.set_major_formatter(FuncFormatter(lambda y, _: f"{y:g}"))
-ax[0].set_ylabel("fit error (vol pts)"); ax[0].legend(frameon=False, ncol=2)
-ax[1].plot(df.date, df.rho, ".", ms=3, color=B, label="rho"); ax[1].plot(df.date, df.H, ".", ms=3, color=O, label="H"); ax[1].set_ylabel("calibrated value"); ax[1].legend(frameon=False, ncol=2)
-ax[2].axhline(0, color="grey", lw=0.6); ax[2].plot(df.date, df.consistency_gap, ".", ms=3, color=B, label="gap between the markets (Section 7)")
-ax[2].plot(df.date, df.fut_mean_err, ".", ms=3, color=O, label="model's VIX futures error"); ax[2].set_ylim(-3.5, 1.5); ax[2].set_ylabel("vol points"); ax[2].legend(frameon=False)
-wk = df.date.diff().dt.days.between(5, 9)
-print("median week-to-week move:  rho", round((df.rho - df.rho.shift(1))[wk].abs().median(), 3), "  H", round((df.H - df.H.shift(1))[wk].abs().median(), 3), " (H ranges over 0.9)")
-""")
-
-# ---------------------------------------------------------------- 5
-md(r"""
-## 5. Uncertainty: what does one day of quotes determine?
-
-The model does not fit inside the bid–ask, so the spread cannot be the noise. Each market $b$ gets an
-unknown error scale $s_b$ with prior $\propto 1/s_b$, which integrates out:
-
-$$p(\theta\mid\text{quotes})\ \propto\ \prod_b\Big(\sum_{i\in b}r_i(\theta)^2\Big)^{-n_b/2}\quad\text{on the calibration box.}$$
-
-It is sampled with a gradient-free ensemble sampler. A chain is 51,200 evaluations: about two minutes
-with the surrogate, about six and a half hours with the simulator.
-""")
-code(r"""
-from spxvix.surrogate.posterior import Posterior, ensemble_sample
-show(Posterior.log_prob); show(ensemble_sample)
-""")
-md("Chains saved by `scripts/uq_bands.py` for 15 March 2023: the posterior of three parameters, with the best fit marked.")
-code(r"""
-z = np.load(ROOT / "reports" / "uq" / f"chain_{date}.npz")
-ch, names = z["naive"], ["rho", "H", "log eps", "log a0", "log a3", "log a5"]
-fig, ax = plt.subplots(1, 3, figsize=(10, 2.8))
-for a, j in zip(ax, (0, 1, 2)):
-    a.hist(ch[:, j], bins=50, color=B, alpha=0.8); a.axvline(z["map"][j], color=O, lw=2); a.set_xlim(cm.LOWER[j], cm.UPPER[j]); a.set_title(names[j] + "  (axis = allowed range)", fontsize=9); a.set_yticks([])
-pd.DataFrame({n: np.percentile(ch[:, j], [5, 50, 95]).round(3) for j, n in enumerate(names)}, index=["5%", "median", "95%"])
+sur_vs_mc = 100 * np.sqrt(np.nanmean((obj.spx_iv(best.x) - rep["spx_model_iv"])[obj.in_domain] ** 2))
+print(f"surrogate search: {secs:.0f} s for 16 starts;  simulator re-price: {mc_secs:.0f} s")
+print(f"SPX error {rep['spx_rmse_volpts']:.2f} vol pts ({rep['spx_inside_bidask_pct']:.0f}% of quotes inside the bid–ask)")
+print(f"VIX error {rep['vix_rmse_volpts']:.2f} vol pts ({rep['vix_inside_bidask_pct']:.0f}% inside);  futures errors {rep['vix_future_err']}")
+print(f"surrogate against simulator at the fitted point: {sur_vs_mc:.2f} vol pts")
+nb.plot_fit(m, rep)
 """)
 md(r"""
-**Are the bands honest?** Each SPX maturity was held out in turn, the posterior refitted, and the
-held-out quotes scored against the predictive bands. The last column is the surrogate check: the spread
-of SPX quotes across posterior draws, from the surrogate and from the simulator.
+This is one of the better days, and it shows the pattern of all of them. The model reproduces every
+qualitative feature: the downward-sloping SPX smiles, the upward-sloping VIX smiles, the level of the VIX
+futures. The SPX fit is close. **The VIX fit has the right shape and the wrong level.**
+""")
+
+# ------------------------------------------------------------------ 5. six years
+md(rf"""
+## 5. Six years of calibrations
+
+The speed-up is what turns one example into evidence. {src("scripts/calibrate_all.py")} repeats Section 4
+on all 381 clean dates from January 2019 to August 2025 (weekly, plus every day of the 2020 crash), each
+from 32 independent starting points and each re-priced by the simulator. It takes under two hours on a
+laptop.
 """)
 code(r"""
-uq = json.loads((ROOT / "reports" / "uq" / "summary.json").read_text())
-pd.DataFrame({d: {"held-out quotes": r["coverage"]["n_quotes"],
-                  "inside 50% band (%)": round(100 * r["coverage"]["naive"]["cover_50"]),
-                  "inside 90% band (%)": round(100 * r["coverage"]["naive"]["cover_90"]),
-                  "inside 90% band, parameters only (%)": round(100 * r["coverage"]["naive"]["model_band_cover_90"]),
-                  "posterior s.d., surrogate / simulator (vol pts)": f"{r['mc_check']['median_sd_surrogate_volpts']:.2f} / {r['mc_check']['median_sd_mc_volpts']:.2f}"}
-              for d, r in uq.items()}).T
+df = nb.load_all_dates()
+nb.all_dates_table(df)
+""")
+code(r"""
+nb.plot_six_years(df)
+print(nb.weekly_moves(df))
+""")
+md(r"""
+* **SPX fits moderately well**: a median 1.2 volatility points.
+* **VIX options do not fit**: a median 9.4 points, and on no date are a majority of VIX quotes inside the bid–ask.
+* **VIX futures come out low**, mostly by a fraction of a point (bottom panel, orange).
+* **The surrogate is trustworthy where it matters**: at the fitted point it agrees with the simulator to a median 0.3 points.
+* **One parameter will not sit still.** The correlation $\rho$ is stable, but the roughness $H$ jumps between the two ends of its range from week to week (middle panel).
+
+Two questions follow. If $H$ can jump across its range without the fit getting worse, how much do the quotes
+tell us about it? And why does VIX not fit?
 """)
 
-# ---------------------------------------------------------------- 6
-md(r"""
-## 6. A network inside the model
+# ------------------------------------------------------------------ 6. posterior
+md(rf"""
+## 6. SciML tool 2: a Bayesian posterior (what does one day of quotes determine?)
 
-Is the polynomial too rigid? Replace it by a function that can take any smooth shape:
+A best fit is a single point; the useful object is the set of all parameter values that fit about as well.
+To write a likelihood we cannot use the bid–ask spread as the noise, because the model does not fit inside
+it. Instead each market $b\in\{{\text{{SPX}},\text{{VIX}},\text{{futures}}\}}$ gets an unknown error scale $s_b$
+with the uninformative prior $p(s_b)\propto 1/s_b$, which integrates out exactly:
+
+$$p(\theta\mid\text{{quotes}})\ \propto\ \prod_b\Big(\sum_{{i\in b}}r_i(\theta)^2\Big)^{{-n_b/2}}\quad\text{{on the calibration box.}}$$
+
+We sample it with an affine-invariant ensemble sampler (no gradients needed). A chain is 51,200
+evaluations of the model: **two minutes with the surrogate, about six and a half hours with the simulator.**
+Code: {src("src/spxvix/surrogate/posterior.py")}, {src("scripts/uq_bands.py")}.
+""")
+code(r"""
+nb.plot_posterior("2023-03-15")
+""")
+code(r"""
+nb.posterior_table()
+""")
+md(r"""
+* **The quotes pin down two parameters**: the correlation $\rho$ (to about ±0.02 on calm days) and the time scale $\varepsilon$ (to within a factor of two to four).
+* **They barely constrain $H$**, and the shape parameters $\alpha_3,\alpha_5$ not at all. The week-to-week jumps of $H$ in Section 5 are the optimiser choosing arbitrarily along a ridge of equally good fits, not the market changing its mind.
+* **The posterior can be trusted.** Re-pricing posterior draws with the simulator gives nearly the same spread as the surrogate (last column). And when each SPX maturity is held out in turn, refitted without it, and predicted, the held-out quotes land in the 50% and 90% bands 45% and 83% of the time (500 quotes pooled): slightly overconfident, because neighbouring strikes have correlated errors.
+* **The model, not the parameters, is the problem.** The band from parameter uncertainty alone contains only 29% of held-out quotes at the 90% level. Most of what the model gets wrong out of sample is the model being wrong.
+""")
+
+# ------------------------------------------------------------------ 7. network inside the model
+md(rf"""
+## 7. SciML tool 3: a network inside the model, trained through the simulator
+
+Why does VIX not fit? The first suspect is the polynomial: perhaps it is too rigid a rule for turning
+stress into volatility. The surrogate cannot answer that, because it only knows the quintic. So we go back
+to the simulator, make it **differentiable**, and replace the polynomial by a function that can take any
+smooth shape:
 
 $$\sigma_t=g_0(t)\,f(X_t/s),\qquad f(u)=c_0+c_1u+c_3u^3+c_5u^5+\mathcal N_\phi(u),$$
 
-with $\mathcal N_\phi$ a small network whose output starts at zero, so before training this *is* the quintic
-model. Everything is trained by back-propagating through the simulation. Three things make that possible:
-$f$ is tabulated once per step and interpolated along the paths (memory); implied volatility is solved
-outside the graph with one Newton step inside (exact gradients); and VIX uses Gauss–Hermite quadrature.
+where $s$ is the long-run standard deviation of $X$ and $\mathcal N_\phi$ is a small network (two hidden
+layers of 32) whose output starts at zero. Before training this *is* the quintic model, so any improvement
+can only come from the added freedom. We train $\rho$, $H$, $\varepsilon$, the coefficients and the network
+together, on the same objective $J$, by back-propagating through 728 simulation steps.
+Code: {src("src/spxvix/models/neural_vol.py")}.
+
+Three obstacles had to be removed: storing a network evaluation for every path at every step would exhaust
+memory, so $f$ (a function of one number) is tabulated once per training step and interpolated along the
+paths; implied volatility has no formula, so it is solved outside the graph with one Newton step inside,
+which gives exact values *and* exact gradients; and $\mathrm{{VIX}}_T^2$ is no longer a polynomial, so its
+inner average uses Gauss–Hermite quadrature.
+
+**Live.** With the network switched off, the differentiable pricer must reproduce the original one.
 """)
 code(r"""
-from spxvix.models.neural_vol import NeuralVol, iv_layer, train
-show(NeuralVol.f); show(NeuralVol.table); show(NeuralVol.interp); show(NeuralVol.simulate); show(iv_layer)
-""")
-md("**Live.** With the network switched off, the new pricer must reproduce the original one.")
-code(r"""
+from spxvix.data.black import implied_vol
+from spxvix.models.neural_vol import NeuralVol
 theta = best.x
 poly, p_ = NeuralVol(theta, use_net=False), cm.theta_to_params(theta)
 row = m.vix_fut.iloc[0]; Kv = m.vix.strike.to_numpy()[m.vix.expiry_key == row.expiry_key]
 ref = price_vix(p_, m.xi0, row.tau, Kv, n_grid=1201)
 with torch.no_grad(): fut, pr, _ = poly.vix(m.xi0, row.tau, Kv)
-print(f"VIX future: original {ref.future:.6f}, differentiable {float(fut):.6f};  largest relative price difference {np.max(np.abs(pr.numpy() - ref.price) / ref.price):.1e}")
+print(f"VIX: largest relative price difference {np.max(np.abs(pr.numpy() - ref.price) / ref.price):.1e}")
 tt, kq = m.spx.tau.to_numpy(), m.spx.k.to_numpy()
 with torch.no_grad(): p_new = torch.stack([poly.spx_prices(m.xi0, tt, kq, 25_000, 10 + i) for i in range(4)]).mean(0).numpy()
 iv_new = implied_vol(p_new, 1.0, np.exp(kq), tt, kq >= 0)
-print(f"SPX implied vols, differentiable against original pricer (both 100k paths): RMS difference {100*np.sqrt(np.nanmean((iv_new - rep['spx_model_iv'])**2)):.2f} vol pts")
+print(f"SPX: RMS difference {100*np.sqrt(np.nanmean((iv_new - rep['spx_model_iv'])**2)):.2f} vol pts (both 100k paths, so this is Monte Carlo noise)")
 """)
-md("**Live.** One gradient of the full calibration objective with respect to every parameter, through 728 time steps.")
+md("**Live.** One gradient of the full objective with respect to every parameter, through the whole simulation.")
 code(r"""
 net = NeuralVol(theta, use_net=True)
 t0 = time.time(); r_, _ = net.residuals(m, 8192, seed=1); J = 0.5 * (r_**2).sum(); J.backward(); secs = time.time() - t0
-print(f"J = {float(J):.0f};  forward + backward in {secs:.1f} s;  {sum(p.numel() for p in net.parameters())} parameters, of which {sum(p.numel() for p in net.net.parameters())} in the network")
+print(f"J = {float(J):.0f};  forward and backward pass in {secs:.1f} s;  {sum(p.numel() for p in net.net.parameters())} network weights")
 print("all gradients finite:", all(torch.isfinite(p.grad).all().item() for p in net.parameters() if p.grad is not None))
 """)
-md(r"""
-**Live: the network can learn when there is something to learn.** Fit one VIX expiry alone, first with
-the polynomial, then with the network added (800 optimiser steps each; no simulation is needed for VIX).
+md(rf"""
+### 7.1 Can the network learn anything the quintic cannot?
+
+Before trusting a "no", we check the network can say "yes". The cleanest test is one VIX smile on its
+own: VIX prices are exact quadrature, so the objective and its gradients have no Monte Carlo noise, and
+the quintic can be fitted by a deterministic 32-start search, so "best quintic" really means best. The
+input $\xi_0$ is corrected to agree with the VIX market (Section 8) so that only the *shape* of the smile
+is at stake. Then we add the network to the best quintic and train. Script: {src("scripts/single_smile.py")}.
 """)
 code(r"""
-import copy, dataclasses
-key = m.vix_fut.expiry_key.iloc[0]
-m1 = dataclasses.replace(m, vix=m.vix[m.vix.expiry_key == key].reset_index(drop=True), vix_fut=m.vix_fut[m.vix_fut.expiry_key == key].reset_index(drop=True))
-poly1 = NeuralVol(theta, use_net=False); h_poly = train(poly1, m1, steps=800, w_spx=0.0, verbose=False, log_every=200)
-net1 = NeuralVol(theta, use_net=True); net1.load_state_dict(copy.deepcopy(poly1.state_dict())); h_net = train(net1, m1, steps=800, w_spx=0.0, verbose=False, log_every=200)
-print("objective on one VIX expiry:  start", round(h_poly[0][1]), " polynomial", round(min(v for _, v in h_poly)), " polynomial + network", round(min(v for _, v in h_net)))
-""")
-md(r"""
-**The experiment** (`scripts/neural_vol_experiment.py`, about 35 minutes per date): the joint objective
-on four dates, re-priced with 200,000 paths. "Consistent ξ0" is the input curve rescaled to agree with
-the VIX market (Section 7). The network gains at most 1.5%: the polynomial is not the constraint.
+nb.single_smile_table()
 """)
 code(r"""
-rows = {}
-for d in ("2025-06-04", "2020-03-12", "2023-03-15", "2024-08-07"):
-    a = json.loads((ROOT / "reports" / "neural_vol" / f"{d}.json").read_text()); b = json.loads((ROOT / "reports" / "neural_vol" / f"{d}_xiadj.json").read_text())
-    c = lambda r_, o, n: r_[o][n]["train"]["cost"]
-    rows[d] = {"surrogate search": a["quintic_start"]["train"]["cost"], "polynomial": c(a, "joint", "poly"), "with network": c(a, "joint", "neural"),
-               "network gain (%)": 100 * (1 - c(a, "joint", "neural") / c(a, "joint", "poly")),
-               "consistent xi0, polynomial": c(b, "joint", "poly"), "consistent xi0, with network": c(b, "joint", "neural"),
-               "VIX alone: market xi0": a["vix_only"]["poly"]["train"]["cost_vix"], "VIX alone: consistent xi0": b["vix_only"]["poly"]["train"]["cost_vix"]}
-pd.DataFrame(rows).T.round(1)
+nb.plot_single_smile("2025-06-04")
 """)
-
-# ---------------------------------------------------------------- 7
 md(r"""
-## 7. The model-free gap
+On three of the four dates the best quintic already fits the nearest VIX smile inside the bid–ask, so
+there is nothing to learn. On 4 June 2025 it cannot: the 14-day smile climbs almost linearly from 61% to
+210% implied volatility, and no quintic follows it. **The network can**: it bends the volatility function
+and cuts the misfit by more than 90%.
 
-The model takes $\mathbb E[\mathrm{VIX}_T^2]$ as an input from SPX options, through $\xi_0$. VIX options
-price the same quantity directly (Carr–Madan on the payoff $\mathrm{VIX}_T^2$):
+Two lessons about training came with this. At the step sizes we first used, the first updates threw the
+quintic out of its basin and the fit settled *worse* than where it started, so the "best" checkpoint was
+always the starting point and the network appeared to have nothing to add. With small steps for the
+quintic's parameters (10⁻³) and larger ones for the network (10⁻²) it works, but still not from every
+random initialisation of the network, so we train from several and report how many succeed.
 
-$$\mathbb E\big[\mathrm{VIX}_T^2\big]=F_T^2+2\int_0^{F_T}P(K)\,dK+2\int_{F_T}^{\infty}C(K)\,dK .$$
+### 7.2 The joint fit, both markets at once
 
-`scripts/consistency_check.py` compares the two on the four nearest VIX expiries of all 381 dates, and
-`scripts/gap_investigation.py` rebuilds the SPX side from raw quotes in several ways to test whether
-the gap is an artefact.
+With the training fixed, we repeat the original experiment ({src("scripts/neural_vol_experiment.py")}):
+the joint objective on four dates, starting from the polished quintic, re-priced with 200,000 paths. The
+"held out" columns score SPX maturities and a VIX expiry that were never in the objective.
+"First attempt" is the change our original training produced.
 """)
 code(r"""
-cons = pd.read_csv(ROOT / "reports" / "consistency.csv", parse_dates=["date"])
-print(f"{len(cons)} date-expiry pairs: SPX side below the VIX bid on {100*cons.below_bid.mean():.0f}%, inside the VIX bid-ask on {100*(~cons.below_bid & ~cons.above_ask).mean():.0f}%")
-gi = pd.read_csv(ROOT / "reports" / "gap_investigation.csv")
-tab = gi.assign(**{k: gi[k] - gi.vix_mid for k in ("base", "zero_bid", "tails", "dense")}, band=gi.band_hi - gi.band_lo,
-                inside=(gi.vix_mid >= gi.band_lo) & (gi.vix_mid <= gi.band_hi)).groupby("rank").agg(
-    days=("days", "median"), pipeline=("base", "median"), fine_integral=("dense", "median"), flat_vol_tails=("tails", "median"),
-    zero_bid_at_half_ask=("zero_bid", "median"), spx_bid_ask_band=("band", "median"), vix_inside_spx_band=("inside", "mean")).round(2)
-tab
+nb.joint_table()
+""")
+md(r"""
+Trained properly, the network **does** lower the joint objective, by up to 30%, so the polynomial is not
+entirely innocent. But on maturities it never saw the result is mixed, from 41% better to 30% worse: the
+extra flexibility buys a closer fit to the quotes it is shown, and only sometimes a better model of the
+market. And even its best joint fit leaves VIX options 5 to 15 volatility points off. The main obstacle
+lies elsewhere.
+
+A by-product: used only to polish the quintic's own parameters, the simulator's gradients improve on the
+surrogate search on every date (compare the first two columns). **The surrogate finds the right region;
+the simulator's gradients find its bottom.**
+""")
+
+# ------------------------------------------------------------------ 8. gap
+md(rf"""
+## 8. A floor no model can cross: the two markets disagree about the input
+
+Fit VIX alone, dropping SPX, and the model's VIX futures *still* come out too low. No volatility function
+can repair that, because the input $\xi_0$ fixes $\mathbb E[\mathrm{{VIX}}_T^2]$ whatever the dynamics, and the
+future $\mathbb E[\mathrm{{VIX}}_T]$ must sit below the root of that second moment by an amount the VIX smile
+dictates. If the second moment handed to the model is too small, it cannot place both the future and the
+smile.
+
+Whether it is too small can be checked **without any model**, because VIX options price the same second
+moment directly:
+
+$$\underbrace{{\frac1\Delta\int_T^{{T+\Delta}}\xi_0(t)\,dt}}_{{\text{{from SPX options: the model's input}}}}
+\ \overset{{?}}{{=}}\
+\underbrace{{F_T^2+2\int_0^{{F_T}}P(K)\,dK+2\int_{{F_T}}^\infty C(K)\,dK}}_{{\text{{from VIX futures and options}}}}$$
+
+Script: {src("scripts/consistency_check.py")}, on the four nearest VIX expiries of all 381 dates.
 """)
 code(r"""
-fig, ax = plt.subplots(figsize=(4.6, 4.2))
-ax.plot(df.consistency_gap, df.fut_mean_err, ".", ms=4, color=B); ax.axhline(0, color="grey", lw=0.5); ax.axvline(0, color="grey", lw=0.5)
-ax.set_xlabel("gap between the markets (vol pts)"); ax.set_ylabel("model's VIX futures error (points)"); ax.set_xlim(-3.5, 1); ax.set_ylim(-3.5, 1)
-print("correlation across 381 dates:", round(df[["consistency_gap", "fut_mean_err"]].corr().iloc[0, 1], 2))
+print(nb.gap_summary())
+nb.plot_gap_vs_futures(df)
 """)
+md(rf"""
+The SPX figure sits below the VIX figure on almost every date, and the model's VIX futures error follows
+this gap closely across dates. The low futures of Section 5 are not a failure to find the right
+parameters: **the model inherits them from its input.** Rescaling $\xi_0$ so that the two sides agree
+lets the model fit VIX alone on three of the four test dates (the fourth is the 14-day smile of Section 7.1),
+and improves the joint fit on two (the "consistent ξ0" columns of the table in 7.2), but still does not
+fit both markets together.
 
-# ---------------------------------------------------------------- 8
+**Is the gap real, or our own data work?** {src("scripts/gap_investigation.py")} rebuilds the SPX side from
+raw quotes in several ways (median gap to the VIX mid, in volatility points, by VIX expiry):
+""")
+code(r"""
+nb.gap_table()
+""")
 md(r"""
-## 8. Source of the core modules
+* Replacing Cboe's discrete sum over strikes by a fine integral, or extrapolating beyond the last quoted strike, changes almost nothing.
+* The one choice that matters is the SPX options with no bid, which Cboe's rule (and ours) drops. Valuing them at half their ask nearly closes the one-month gap. That adjustment is uncorrelated with the gap across dates and raises its overall size, so it reads as tick-size noise, but it is as large as the gap at one month.
+* The SPX figure is a difference of two option strips, so it has a wide bid–ask band of its own, and the VIX figure lies inside that band in half to three quarters of cases, always near its top.
 
-The repository has 31 automated tests (`uv run pytest`) and a README that lists the command for every
-result. The full source of the modules used above follows.
+So the precise statement is: **a one-sided bias, mostly within the SPX bid–ask, not an arbitrage.** Its
+cause is open; two candidates lie outside our data (exchange settlement prices for VIX futures, and the
+opening auction VIX derivatives settle to).
 """)
-for mod in ("models/quintic_ou.py", "models/forward_variance.py", "models/calibrate_mc.py", "models/neural_vol.py",
-            "surrogate/grid.py", "surrogate/data.py", "surrogate/nets.py", "surrogate/train.py", "surrogate/calibrate.py",
-            "surrogate/posterior.py", "data/black.py", "data/forwards.py", "data/vix_replication.py", "data/clean.py"):
-    md(f"### `spxvix/{mod}`")
-    code(f'display(Code((ROOT / "src" / "spxvix" / "{mod}").read_text(), language="python"))')
+
+# ------------------------------------------------------------------ 9. conclusions
+md(r"""
+## 9. What we learned
+
+**About the methods.** A surrogate trained once on simulator output replaced the simulator inside a
+calibration and made it about 70 times faster, while staying within a third of a volatility point of the
+simulator where it mattered. That speed turned a four-date demonstration into a six-year study and made a
+Bayesian posterior a two-minute computation instead of an overnight one. A differentiable version of the
+same simulator let us put a network inside the model, and its gradients improved on the surrogate's fits.
+Throughout, the traditional method, Monte Carlo, was the judge.
+
+**About the model.** The quintic OU model reproduces the *shapes* of both markets and the *levels* of only
+one. A day's quotes determine two of its six parameters. Its polynomial is part of the story but not the
+main one: a learned function fits the training quotes better, but predicts unseen maturities only sometimes better.
+Part of its VIX error is not the model's at all, but comes from an input on which the two markets, as
+quoted, are biased against each other. What remains is the puzzle in a clean form: a tension between the
+two markets that a volatility depending on a single factor does not resolve. Models reported to fit both
+markets let volatility depend on the index path as well, which the differentiable simulator could test next.
+
+**Limits.** We fit two weeks to six months with one parameter set, a wider range than the model's authors
+use, so ours may be a harder test. Training a network through a noisy simulator proved sensitive to step
+sizes and initialisation; our joint-fit runs are 400 + 800 optimiser steps on four dates. The gap between
+the markets is measured, not explained.
+
+### Where everything lives
+
+| | |
+|---|---|
+| Repository | [github.com/bjornts/spx-vix-joint-calibration](https://github.com/bjornts/spx-vix-joint-calibration) |
+| Every command, in order | [`README.md`](https://github.com/bjornts/spx-vix-joint-calibration/blob/main/README.md) |
+| Model and simulator | [`src/spxvix/models/`](https://github.com/bjornts/spx-vix-joint-calibration/tree/main/src/spxvix/models) |
+| Surrogate, calibration, posterior | [`src/spxvix/surrogate/`](https://github.com/bjornts/spx-vix-joint-calibration/tree/main/src/spxvix/surrogate) |
+| Data pipeline | [`src/spxvix/data/`](https://github.com/bjornts/spx-vix-joint-calibration/tree/main/src/spxvix/data) |
+| Experiments | [`scripts/`](https://github.com/bjornts/spx-vix-joint-calibration/tree/main/scripts) |
+| Tests (31) | [`tests/`](https://github.com/bjornts/spx-vix-joint-calibration/tree/main/tests) |
+""")
 
 nb = nbf.v4.new_notebook(cells=cells, metadata={"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
                                                  "language_info": {"name": "python"}})

@@ -294,16 +294,17 @@ def evaluate(model: NeuralVol, m: cm.MarketDay, n_paths: int = 200_000, seed: in
 
 def train(model: NeuralVol, m: cm.MarketDay, steps: int = 400, n_paths: int = 8_192, lr: float = 1e-2,
           seed: int = 0, log_every: int = 50, verbose: bool = True, train_steps_per_year: int = 730,
-          w_spx: float = 1.0, w_vix: float = 1.0):
+          w_spx: float = 1.0, w_vix: float = 1.0, fast: bool = True, net_lr_scale: float = 0.3):
     """Adam on the calibration objective. Fresh paths every step (stochastic gradients, so the
     network cannot fit one path set's noise); the best state is chosen on a fixed validation set.
     Training uses 2 steps/day and a coarser VIX quadrature; validation and evaluation use the
-    full-resolution pricer."""
+    full-resolution pricer. fast=False trains on the full-resolution pricer too, so the
+    training and validation objectives are the same function (up to Monte Carlo noise)."""
     params = [p for p in model.parameters() if p.requires_grad]
     net = [p for p in model.net.parameters() if p.requires_grad]
     rest = [p for p in params if all(p is not q for q in net)]
     # The network takes a smaller step: at the full rate its validation cost oscillated.
-    opt = torch.optim.Adam([{"params": rest, "lr": lr}, {"params": net, "lr": 0.3 * lr}])
+    opt = torch.optim.Adam([{"params": rest, "lr": lr}, {"params": net, "lr": net_lr_scale * lr}])
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda i: 0.05 + 0.95 * 0.5 * (1 + np.cos(np.pi * i / steps)))
     best, best_state, hist = np.inf, None, []
     w = dict(w_spx=w_spx, w_vix=w_vix)
@@ -325,8 +326,8 @@ def train(model: NeuralVol, m: cm.MarketDay, steps: int = 400, n_paths: int = 8_
         if it == steps:
             break
         opt.zero_grad()
-        r, _ = model.residuals(m, n_paths, seed=seed * 100_003 + it + 1, steps_per_year=train_steps_per_year,
-                               **w, **FAST)
+        r, _ = model.residuals(m, n_paths, seed=seed * 100_003 + it + 1,
+                               steps_per_year=train_steps_per_year if fast else 1460, **w, **(FAST if fast else {}))
         loss = 0.5 * (r**2).sum()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1e4)

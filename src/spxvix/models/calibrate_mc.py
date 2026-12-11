@@ -25,6 +25,7 @@ from .forward_variance import ForwardVariance, market_forward_variance
 from .quintic_ou import QuinticParams, price_spx, price_vix
 
 SPX_TARGET_DAYS = (14, 30, 60, 91, 182)
+SPX_MAX_DAYS = 182.0           # = the surrogate grid's longest maturity (surrogate/grid.py)
 MIN_HALF_SPREAD_VOL = 0.0025   # 0.25 vol pts floor so ultra-tight quotes don't dominate
 FUTURE_TICK = 0.05
 
@@ -52,6 +53,10 @@ def load_market_day(clean_dir, date, n_strikes: int = 25, n_vix_expiries: int = 
     xi0 = market_forward_variance(strip, fwd, date)
 
     f = fwd[(fwd.method != "none") & cboe_expiry_mask(fwd)]
+    # Only expiries the surrogate covers (its grid ends at SPX_MAX_DAYS). Picking the expiry
+    # nearest 182 days without this cap chose one of 184+ days on ~40% of dates, which the
+    # surrogate search then ignored while the Monte Carlo re-price still scored it.
+    f = f[f.tau * 365 <= SPX_MAX_DAYS + 1e-6]
     picks = []
     for d in SPX_TARGET_DAYS:
         j = (f.tau * 365 - d).abs().idxmin()

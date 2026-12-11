@@ -268,16 +268,16 @@ it is reported.
 
 | Date | Time (32 starts) | SPX RMSE (in bid–ask) | VIX RMSE (in bid–ask) | Surrogate vs MC at the optimum |
 | --- | --- | --- | --- | --- |
-| 2025-06-04 | 38 s | 2.14 (7%) | 10.1 (10%) | 0.30 |
-| 2020-03-12 | 27 s | 3.57 (8%) | 11.6 (3%) | 0.94 |
-| 2023-03-15 | 22 s | 0.63 (42%) | 8.7 (13%) | 0.17 |
-| 2024-08-07 | 23 s | 0.73 (35%) | 24.8 (0%) | 0.30 |
+| 2025-06-04 | 31 s | 2.14 (7%) | 10.1 (10%) | 0.30 |
+| 2020-03-12 | 18 s | 3.70 (10%) | 11.9 (3%) | 0.94 |
+| 2023-03-15 | 17 s | 0.65 (31%) | 8.6 (14%) | 0.29 |
+| 2024-08-07 | 17 s | 0.73 (35%) | 24.8 (0%) | 0.30 |
 
 RMSEs and the last column are in vol points.
 
 - **It finds the same optimum as direct Monte Carlo.** On 2025-06-04 the result is
   SPX 2.14 / VIX 10.1, against 2.13 / 9.5 from Monte Carlo.
-- **It is about 70× faster per local solve** (0.7–1.2 s against 50–150 s). One
+- **It is about 70× faster per local solve** (0.5–1.0 s against 50–150 s). One
   objective evaluation takes 2.8 ms, against 460 ms.
 - **2024-08-07 is the puzzle in reverse.** Two days after the 5 Aug VIX spike, SPX fits
   to 0.73 vol points, upside smile included. But VIX options imply 175–290%
@@ -296,31 +296,39 @@ uv run python scripts/calibrate_all.py --summarise          # reports/all_dates/
 ```
 
 All 381 clean dates, each searched from 32 independent starts and re-priced with Monte Carlo
-(at least 100k paths). The run is resumable: one JSON per date. With four single-threaded
+(at least 100k paths).
+The SPX quotes use the five Cboe expiries nearest 14, 30, 60, 91 and 182 days, never beyond
+182 days (`SPX_MAX_DAYS`), the end of the surrogate's grid. Before this cap the expiry nearest
+182 days was often 184+ days: on 152 of 381 dates a whole maturity was ignored by the surrogate
+search but still scored by the Monte Carlo re-price. Those dates were recalibrated; the medians
+moved by at most 0.01 vol points. The run is resumable: one JSON per date. With four single-threaded
 processes it takes about 80 minutes; more threads per process made it slower.
 
 | | 10th pct | median | 90th pct |
 |---|---|---|---|
-| SPX RMSE (vol pts) | 0.65 | 1.17 | 2.02 |
-| VIX RMSE (vol pts) | 5.8 | 9.4 | 14.9 |
-| SPX quotes inside bid–ask | 8% | 22% | 35% |
-| VIX quotes inside bid–ask | 5% | 12% | 22% |
-| VIX futures, mean error (points) | −0.83 | −0.36 | +0.02 |
-| Surrogate vs MC at the optimum (vol pts) | 0.14 | 0.32 | 0.60 |
+| SPX RMSE (vol pts) | 0.62 | 1.16 | 2.00 |
+| VIX RMSE (vol pts) | 5.9 | 9.4 | 14.8 |
+| SPX quotes inside bid–ask | 8% | 22% | 37% |
+| VIX quotes inside bid–ask | 5% | 12% | 23% |
+| VIX futures, mean error (points) | −0.84 | −0.36 | +0.02 |
+| Surrogate vs MC at the optimum (vol pts) | 0.14 | 0.32 | 0.61 |
 
 - No date has a majority of VIX quotes inside the bid–ask.
 - ρ is stable week to week (median move 0.04). H flips between the two ends of its range
-  (median move 0.21 on a range of 0.9), and 52% of dates have a parameter on a bound.
+  (median move 0.21 on a range of 0.9), and 56% of dates have a parameter on a bound.
 
 ## Neural volatility function (`spxvix.models.neural_vol`, `scripts/neural_vol_experiment.py`)
 
 ```bash
 export OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 for d in 2025-06-04 2020-03-12 2023-03-15 2024-08-07; do
-  uv run python scripts/neural_vol_experiment.py $d &                 # ~35 min each
-  uv run python scripts/neural_vol_experiment.py $d --xi-adjusted &   # ~20 min each
+  uv run python scripts/neural_vol_experiment.py $d --v2 &            # ~50 min each
+  uv run python scripts/neural_vol_experiment.py $d --xi vix --v2 &   # ~80 min each
 done; wait
 uv run python scripts/neural_vol_experiment.py --summarise
+uv run python scripts/single_smile.py 2025-06-04 0 --seeds 0 1 2 3 4 5 6 7   # one VIX smile, ~80 min
+for d in 2020-03-12 2023-03-15 2024-08-07; do uv run python scripts/single_smile.py $d 0; done
+uv run python scripts/single_smile.py --summarise
 ```
 
 σ_t = g0(t)·f(X_t/s) with f(u) = quintic + a 32×32 tanh network whose output layer starts at
@@ -332,19 +340,50 @@ Monte Carlo pricer:
 
 With the network off it reproduces `quintic_ou`: VIX to 2e-6 relative, SPX within MC error.
 
-Joint objective ½Σr², re-priced with 200k paths:
+**Training is delicate.** The first version (no `--v2`) trained everything at learning rate 1e-2
+(network 0.3×). Its first Adam steps knock the quintic out of its basin, the objective settles
+above the start, and `train()` keeps the best validation checkpoint, which is the start: the
+network "added 0–1.5%" because it never moved. `--v2` trains the network for 800 steps at 1e-3
+for the model's parameters and 1e-2 for the network (`net_lr_scale=10`), writing
+`reports/neural_vol/<date>[_xiadj]_v2.json`. Even then the outcome depends on the network's
+random initialisation (below).
 
-| Date | Surrogate optimum | Polynomial, polished | + network | Consistent ξ0 | Consistent ξ0 + network |
-|---|---|---|---|---|---|
-| 2025-06-04 | 7,714 | 7,165 | 7,098 | 7,442 | 7,391 |
-| 2020-03-12 | 8,079 | 7,461 | 7,461 | 3,369 | 3,174 |
-| 2023-03-15 | 1,845 | 1,596 | 1,572 | 1,189 | 1,175 |
-| 2024-08-07 | 2,128 | 1,034 | 1,032 | 1,048 | 1,047 |
+Joint objective ½Σr², re-priced with 200k paths. "Held out" is the network's change to the
+objective on two SPX maturities and one VIX expiry that were never in it:
 
-- The network adds 0–1.5%: the polynomial is not the constraint.
-- Gradient polish through the simulator beats the surrogate's optimum by 7–13% on three dates
+| Date | Surrogate optimum | Polynomial, polished | + network | Held out | Consistent ξ0 | Consistent ξ0 + network |
+|---|---|---|---|---|---|---|
+| 2025-06-04 | 7,714 | 7,165 | 6,905 (−4%) | −4% | 7,442 | 6,658 (−11%; held out −41%) |
+| 2020-03-12 | 7,779 | 7,211 | 7,211 (0%) | 0% | 3,210 | 2,963 (−8%; held out −9%) |
+| 2023-03-15 | 1,851 | 1,581 | 1,189 (−25%) | +13% | 1,195 | 845 (−29%; held out +30%) |
+| 2024-08-07 | 2,128 | 1,034 | 878 (−15%) | +7% | 1,048 | 982 (−6%; held out −3%) |
+
+- The network fits the training quotes 0–29% better, but on held-out maturities it ranges from 41%
+  better to 30% worse. VIX RMSE stays 5–15 vol pts: the polynomial is a small part of the problem.
+- Gradient polish through the simulator beats the surrogate's optimum by 7–15% on three dates
   and by half on 2024-08-07.
 - "Consistent ξ0" is explained in the next section.
+
+**Can the network learn anything the quintic cannot? (`scripts/single_smile.py`)** One VIX
+expiry, consistent ξ0, no SPX: the objective is exact quadrature, so there is no Monte Carlo
+noise, and the quintic is fitted by a deterministic 32-start Sobol least-squares search. The
+network then starts from the best quintic.
+
+| Date, expiry | Best quintic: J / in bid–ask | + network: J / in bid–ask |
+|---|---|---|
+| 2025-06-04, 14 d | 814 / 11% | 69 / 34% (RMSE 17.7 → 4.5 vol pts) |
+| other three dates | 1–3 / 96–100% | nothing to learn |
+
+On 4 June 2025 the 14-day VIX smile rises from 61% to 210% implied vol and no quintic follows
+it; this one expiry is why VIX-alone fits fail on that date (the two later expiries fit at 97% and
+100% in bid–ask). Over eight network initialisations the result was 814, 77, 76, 69, 814, 439, 74,
+69: five succeed, two never leave the start.
+
+**A planted-truth test (`scripts/planted_truth.py`) did not discriminate.** Quotes generated by
+f = quintic + 0.25u² were fitted almost as well by the quintic alone (objective 71) as by the
+network (72), against a starting 2,165 and a noise floor of 11: the quintic's coefficients absorb
+the planted term. Prices constrain the shape of f only weakly, which is also why the single-smile
+test above, where the quintic demonstrably fails, is the evidence for the network's capacity.
 
 ## Do the two markets agree? (`scripts/consistency_check.py`)
 
@@ -416,21 +455,21 @@ hours for the same chain.
 
 | | 2025-06-04 | 2020-03-12 | 2023-03-15 | 2024-08-07 |
 |---|---|---|---|---|
-| ρ, 90% | [−0.91, −0.76] | [−0.66, −0.52] | [−0.80, −0.76] | [−0.83, −0.79] |
-| ε, 90% | [1/71, 1/17] | [1/32, 1/9] | [1/30, 1/14] | [1/62, 1/28] |
-| H, 90% | [−0.44, 0.26] | [−0.20, 0.31] | [−0.27, 0.12] | [0.09, 0.31] |
-| SPX band, parameter / predictive (vol pts) | 1.75 / 4.4 | 1.26 / 16.8 | 0.27 / 1.6 | 0.28 / 1.7 |
-| Posterior SD, surrogate vs MC (vol pts) | 0.92 vs 0.98 | 1.74 vs 1.73 | 0.27 vs 0.29 | 0.51 vs 0.54 |
-| Leave-one-expiry-out coverage, 50/90 (naive) | 52/88% | 34/81% | 43/87% | 46/77% |
+| ρ, 90% | [−0.91, −0.76] | [−0.65, −0.51] | [−0.82, −0.78] | [−0.83, −0.79] |
+| ε, 90% | [1/71, 1/17] | [1/28, 1/9] | [1/23, 1/12] | [1/62, 1/28] |
+| H, 90% | [−0.44, 0.26] | [−0.18, 0.29] | [−0.37, 0.03] | [0.09, 0.31] |
+| SPX band, parameter / predictive (vol pts) | 1.75 / 4.4 | 1.07 / 16.1 | 0.25 / 1.6 | 0.28 / 1.7 |
+| Posterior SD, surrogate vs MC (vol pts) | 0.92 vs 0.98 | 1.29 vs 1.31 | 0.24 vs 0.30 | 0.51 vs 0.54 |
+| Leave-one-expiry-out coverage, 50/90 (naive) | 52/88% | 30/85% | 52/82% | 46/77% |
 
 **What this shows**
 - ρ is well identified and ε is pinned to within a factor of 2–4. H is weakly identified, and
   α3, α5 are essentially unidentified: the "two basins" are the two ends of one ridge.
 - The Gauss–Newton Laplace approximation is off by up to 15× in some directions, so MCMC is
   required.
-- Pooled out-of-sample coverage over 450 held-out quotes:
-  - naive: 44% / 83% at nominal 50% / 90% (slightly overconfident);
-  - AR(1)-adjusted: 99% / 100% (far too wide).
+- Pooled out-of-sample coverage over 500 held-out quotes:
+  - naive: 45% / 83% at nominal 50% / 90% (slightly overconfident);
+  - AR(1)-adjusted: 97% / 100% (far too wide).
 - The parameter band alone covers only 29% of held-out quotes at 90%: model error dominates
   parameter error.
 - The misses sit at the shortest and longest held-out expiries, where the model is
@@ -447,9 +486,9 @@ cd notebook && uv run --with nbconvert --with ipykernel jupyter nbconvert --to n
 ```
 
 `notebook/spxvix_showcase.ipynb` is the project's code as one executed notebook, for upload.
-It follows the report section by section. The quick steps run live (about 2.5 minutes in all);
-the slow ones load results saved by the scripts above; the last section prints the full source
-of the core modules. It needs the licensed data and the trained networks under `data/` to run,
+It tells the project as one argument, with a link to this repository and to the source of each
+step. The quick steps run live (a few minutes in all); the slow ones load results saved by the
+scripts above. Plotting and table code lives in `notebook/nb_helpers.py`. It needs the licensed data and the trained networks under `data/` to run,
 but its stored outputs can be read without them.
 
 ## Slides (3-slide showcase)
